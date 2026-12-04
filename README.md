@@ -42,8 +42,35 @@
 - `POST /predict` — поиск аналогов по названию товара.
 - `POST /predict_by_id` — поиск аналогов по ID товара.
 - `GET /stats` — статистика каталога и весов модели.
+- `GET /stats/dashboard` — JSON-данные для BI-дашборда: KPI, графики и таблицы.
+- `GET /stats/charts` — только JSON-данные графиков для BI.
+- `GET /dashboard` — готовый HTML-дашборд со статистикой и графиками.
 - `GET /categories` — список категорий.
 - `GET /docs` — интерактивная документация FastAPI.
+
+## BI-дашборд
+
+После запуска API откройте в браузере:
+
+    http://localhost:8000/dashboard
+
+Дашборд показывает:
+
+- размер каталога;
+- текущий режим работы модели;
+- выбранную политику допусков;
+- pass rate источника `Analogs`;
+- проверяемость пар `Analogs`;
+- средние score и confidence;
+- веса бизнес-признаков;
+- покрытие валидными значениями;
+- метрики качества источника аналогов;
+- диагностику ссылок на аналоги.
+
+Для интеграции с внешними BI-системами используйте:
+
+- `GET /stats/dashboard` — полный payload дашборда;
+- `GET /stats/charts` — структурированные данные графиков.
 
 Пример запроса к `/predict`:
 
@@ -52,6 +79,10 @@
 Пример запроса к `/predict_by_id`:
 
     curl -X POST http://localhost:8000/predict_by_id -H "Content-Type: application/json" -d "{\"product_id\":\"prod_0001\",\"top_k\":5,\"min_score\":0.3}"
+
+Пример запроса к `/stats/dashboard`:
+
+    curl http://localhost:8000/stats/dashboard
 
 Запустите тесты:
 

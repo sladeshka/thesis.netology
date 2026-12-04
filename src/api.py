@@ -12,10 +12,12 @@ from typing import Any, Dict, List, Optional
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from src.common import LOGGER, ensure_output_layout
 from src.config import CONFIG
+from src.dashboard import build_dashboard_payload, render_dashboard_html
 from src.service import AnalogSelectionService
 
 
@@ -142,6 +144,18 @@ class StatsResponse(BaseModel):
     source_quality: Optional[Dict[str, Any]] = None
     analogs_pass_rate: Optional[float] = None
     analogs_diagnostics: Dict[str, Any] = Field(default_factory=dict)
+
+
+class DashboardResponse(BaseModel):
+    initialized: bool
+    generated_at: str
+    catalog_size: int = 0
+    selected_mode: Optional[str] = None
+    mode_reason: Optional[str] = None
+    final_policy_name: Optional[str] = None
+    kpis: List[Dict[str, Any]] = Field(default_factory=list)
+    charts: Dict[str, Any] = Field(default_factory=dict)
+    tables: Dict[str, Any] = Field(default_factory=dict)
 
 
 service: Optional[AnalogSelectionService] = None
@@ -464,6 +478,44 @@ async def get_stats():
         analogs_pass_rate=stats.get("analogs_pass_rate"),
         analogs_diagnostics=stats.get("analogs_diagnostics", {}),
     )
+
+
+@app.get("/stats/dashboard", response_model=DashboardResponse)
+async def get_dashboard_stats():
+    if not system_ready or service is None:
+        return DashboardResponse(
+            initialized=False,
+            generated_at=datetime.now().isoformat(),
+            catalog_size=0,
+            selected_mode="not_initialized",
+            mode_reason="Система не инициализирована",
+            final_policy_name=None,
+            kpis=[],
+            charts={},
+            tables={},
+        )
+
+    payload = build_dashboard_payload(service)
+    return DashboardResponse(**payload)
+
+
+@app.get("/stats/charts", response_model=Dict[str, Any])
+async def get_dashboard_charts():
+    if not system_ready or service is None:
+        return {}
+
+    payload = build_dashboard_payload(service)
+    return payload.get("charts", {})
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+async def dashboard_page():
+    if not system_ready or service is None:
+        payload = build_dashboard_payload(None)
+    else:
+        payload = build_dashboard_payload(service)
+
+    return HTMLResponse(render_dashboard_html(payload))
 
 
 @app.get("/categories")
