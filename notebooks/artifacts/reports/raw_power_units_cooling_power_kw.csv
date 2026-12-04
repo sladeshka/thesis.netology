@@ -1,0 +1,5 @@
+﻿field,tag,count,share,raw_example
+cooling_power_kw,string_number_without_unit,5273,0.5952811018288553,2.80
+cooling_power_kw,string_number_without_unit,5273,0.5952811018288553,3.37
+cooling_power_kw,string_number_without_unit,5273,0.5952811018288553,2.3
+cooling_power_kw,nullish,3585,0.4047188981711447,

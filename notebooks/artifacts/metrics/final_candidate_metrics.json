@@ -1,0 +1,10 @@
+{
+  "max_candidates": 300.0,
+  "total_queries": 2006.0,
+  "queries_with_candidate_hit": 2005.0,
+  "candidate_recall": 0.9995014955134596,
+  "total_true_pairs": 15968.0,
+  "covered_true_pairs": 15092.0,
+  "true_analog_pair_coverage": 0.9451402805611222,
+  "average_candidate_count": 300.0
+}

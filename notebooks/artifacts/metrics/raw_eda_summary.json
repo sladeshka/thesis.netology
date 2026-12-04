@@ -1,0 +1,8 @@
+{
+  "products_total": 8858,
+  "fields_tracked": 11,
+  "fields_with_garbage": 6,
+  "max_garbage_share": 0.17509595845563333,
+  "min_valid_share": 0.12689094603748025,
+  "conclusion": "Сырые данные содержат nullish, текстовые синонимы, нули, единицы мощности и неканонические категории. Нормализация необходима перед scoring и retrieval."
+}

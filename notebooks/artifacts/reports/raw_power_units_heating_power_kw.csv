@@ -1,0 +1,8 @@
+﻿field,tag,count,share,raw_example
+heating_power_kw,string_number_without_unit,5267,0.5946037480243848,2.95
+heating_power_kw,string_number_without_unit,5267,0.5946037480243848,3.66
+heating_power_kw,string_number_without_unit,5267,0.5946037480243848,2.4
+heating_power_kw,nullish,3585,0.4047188981711447,
+heating_power_kw,string_garbage,6,0.0006773538044705351,Без обогрева
+heating_power_kw,string_garbage,6,0.0006773538044705351,Без обогрева
+heating_power_kw,string_garbage,6,0.0006773538044705351,Без обогрева

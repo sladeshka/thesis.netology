@@ -1,0 +1,11 @@
+{
+  "raw_records": 8858,
+  "profiles_built": 8858,
+  "merged_unique_ids": 8858,
+  "core_rows": 7605,
+  "core_unique_ids": 7605,
+  "core_ids_with_analogs": 2140,
+  "fields_tracked": 11,
+  "max_raw_garbage_share_same_population": 0.1854043392504931,
+  "max_clean_garbage_share": 0.0
+}

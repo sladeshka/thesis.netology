@@ -1,0 +1,15 @@
+{
+  "note": "Независимая проверка: положительные пары из слабого источника Analogs, отрицательные пары сэмплированы случайно, а не по BusinessScore.",
+  "metrics": {
+    "status": "ok",
+    "n_pairs": 19410,
+    "n_positives": 15968,
+    "n_negatives": 3442,
+    "mean_positive_score": 0.9189979780715627,
+    "mean_negative_score": 0.5448361368369035,
+    "mean_positive_valid_score": 0.9873953665525356,
+    "mean_negative_valid_score": 0.5478713566397688,
+    "roc_auc_score": 0.9800987888764164,
+    "roc_auc_valid_score": 0.9787907362517014
+  }
+}

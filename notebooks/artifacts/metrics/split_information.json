@@ -1,0 +1,7 @@
+{
+  "total_queries_with_analogs": 2140,
+  "diagnostic_queries": 1712,
+  "control_queries": 428,
+  "test_size": 0.2,
+  "random_state": 42
+}

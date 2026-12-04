@@ -1,0 +1,8 @@
+{
+  "n_products": 7605,
+  "n_features_numeric": 5,
+  "n_features_binary": 3,
+  "n_features_categorical": 3,
+  "mean_core_numeric_completeness": 0.5624983563445101,
+  "share_products_with_analogs": 0.28139381985535833
+}
