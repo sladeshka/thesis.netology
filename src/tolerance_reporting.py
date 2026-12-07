@@ -1,8 +1,3 @@
-# src/tolerance_reporting.py
-"""
-Визуализация и итоговые таблицы по tolerance policy.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

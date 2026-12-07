@@ -1,10 +1,3 @@
-"""
-Экспериментальные функции:
-- objective functions;
-- grid search retrieval weights;
-- expert sample.
-"""
-
 from __future__ import annotations
 
 import itertools

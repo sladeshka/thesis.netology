@@ -1,10 +1,11 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+from src.paths import CATALOG_FILE
 
 
 @dataclass
 class AnalogConfig:
-    DATA_PATH: str = "data/raw/catalog_products.json"
+    DATA_PATH: str = str(CATALOG_FILE)
     OUTPUT_DIR: str = "artifacts"
     PROJECT_NAME: str = "ventilation_analog_selection"
     VERSION: str = "4.2.0_unified"

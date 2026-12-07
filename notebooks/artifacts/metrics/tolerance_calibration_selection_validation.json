@@ -1,0 +1,101 @@
+[
+  {
+    "field": "is_inverter",
+    "kind": "bool",
+    "recommended_tolerance": 0.01,
+    "control_tpr": 1.0,
+    "control_fpr": 1.0,
+    "control_youden_j": 0.0,
+    "control_auc": 0.5
+  },
+  {
+    "field": "area_m2",
+    "kind": "numeric_relative",
+    "recommended_tolerance": 0.15,
+    "control_tpr": 1.0,
+    "control_fpr": 0.23338257016248154,
+    "control_youden_j": 0.7666174298375185,
+    "control_auc": 0.9202433885218326
+  },
+  {
+    "field": "cooling_power_kw",
+    "kind": "numeric_relative",
+    "recommended_tolerance": 0.15,
+    "control_tpr": 1.0,
+    "control_fpr": 0.2225475841874085,
+    "control_youden_j": 0.7774524158125915,
+    "control_auc": 0.9342550284329632
+  },
+  {
+    "field": "heating_power_kw",
+    "kind": "numeric_relative",
+    "recommended_tolerance": 0.15,
+    "control_tpr": 0.9875993640699523,
+    "control_fpr": 0.2236842105263158,
+    "control_youden_j": 0.7639151535436365,
+    "control_auc": 0.9382657425227084
+  },
+  {
+    "field": "noise_indoor_db",
+    "kind": "numeric_relative",
+    "recommended_tolerance": 0.4,
+    "control_tpr": 0.9984101748807631,
+    "control_fpr": 0.8678414096916299,
+    "control_youden_j": 0.13056876518913318,
+    "control_auc": 0.7303862037730915
+  },
+  {
+    "field": "min_operating_temp_c",
+    "kind": "temp_relative",
+    "recommended_tolerance": 0.3,
+    "control_tpr": 0.9458943348185869,
+    "control_fpr": 0.4090247452692867,
+    "control_youden_j": 0.5368695895493001,
+    "control_auc": 0.7930473363186651
+  },
+  {
+    "field": "color_inner_body",
+    "kind": "category_exact",
+    "recommended_tolerance": 0.01,
+    "control_tpr": 1.0,
+    "control_fpr": 0.8484848484848485,
+    "control_youden_j": 0.1515151515151515,
+    "control_auc": 0.5757575757575757
+  },
+  {
+    "field": "has_wifi_module",
+    "kind": "bool",
+    "recommended_tolerance": 1.0,
+    "control_tpr": 1.0,
+    "control_fpr": 1.0,
+    "control_youden_j": 0.0,
+    "control_auc": 0.5021114864864865
+  },
+  {
+    "field": "has_wifi_app_control",
+    "kind": "bool",
+    "recommended_tolerance": 0.01,
+    "control_tpr": 1.0,
+    "control_fpr": 1.0,
+    "control_youden_j": 0.0,
+    "control_auc": 0.5
+  },
+  {
+    "field": "refrigerant",
+    "kind": "category_exact",
+    "recommended_tolerance": 0.01,
+    "control_tpr": 1.0,
+    "control_fpr": 0.5582137161084529,
+    "control_youden_j": 0.44178628389154706,
+    "control_auc": 0.7208931419457736
+  },
+  {
+    "field": "energy_class",
+    "kind": "energy_class",
+    "recommended_tolerance": 0.01,
+    "control_tpr": 0.842673308426733,
+    "control_fpr": 0.7808988764044944,
+    "control_youden_j": 0.061774432022238646,
+    "control_auc": 0.5304033096860555
+  }
+]

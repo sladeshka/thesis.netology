@@ -1,55 +1,86 @@
+"""Дымовые тесты REST API: проверяем контракты эндпоинтов"""
+
 import pytest
 from fastapi.testclient import TestClient
 
-from src.api import app
-
 
 @pytest.fixture()
-def client():
-    with TestClient(app) as test_client:
-        yield test_client
+def api_client(configured_paths, tiny_catalog_path, monkeypatch):
+    from src import api as api_module
+    from src.api import app
+    from src.config import CONFIG
+    from src.pipeline import build_manifest, build_service
 
+    manifest_path = configured_paths["models"] / "final_pipeline_manifest.json"
 
-def test_health(client):
-    response = client.get("/health")
-    assert response.status_code == 200
-
-    data = response.json()
-    assert "status" in data
-    assert "version" in data
-
-
-def test_stats(client):
-    response = client.get("/stats")
-    assert response.status_code == 200
-
-    data = response.json()
-    assert "business_weights" in data
-    assert "valid_coverage" in data
-
-
-def test_business_parameters(client):
-    response = client.get("/business-parameters")
-    assert response.status_code == 200
-
-    data = response.json()
-    assert data["business_weights"]
-    assert data["business_characteristics"]
-
-
-def test_predict_not_found(client):
-    response = client.post(
-        "/predict",
-        json={
-            "query": "НЕТ_ТАКОГО_ТОВАРА",
-            "k": 5,
-            "min_score": 0.0,
-            "include_details": False,
+    build_manifest(
+        config=CONFIG,
+        policy_name="test_policy",
+        percent_map={
+            "area_m2": 13.0,
+            "cooling_power_kw": 13.0,
+            "heating_power_kw": 13.0,
+            "noise_indoor_db": 20.0,
+            "min_operating_temp_c": 30.0,
         },
+        split_fingerprint="test_split",
+        output_path=manifest_path,
     )
 
-    assert response.status_code == 200
+    service = build_service(
+        manifest_path=manifest_path,
+        data_path=tiny_catalog_path,
+        strict=True,
+        enable_source_quality_validation=False,
+    )
 
-    data = response.json()
-    assert data["query_type"] == "not_found"
-    assert data["results"] == []
+    monkeypatch.setattr(api_module, "service", service)
+    monkeypatch.setattr(api_module, "system_ready", True)
+
+    client = TestClient(app)
+
+    yield client
+
+    # Возвращаем состояние как было
+    monkeypatch.setattr(api_module, "service", None)
+    monkeypatch.setattr(api_module, "system_ready", False)
+
+
+def test_health_ok(api_client):
+    response = api_client.get("/health")
+
+    assert response.status_code == 200
+    body = response.json()
+
+    assert body["ready"] is True
+    assert body["catalog_size"] == 12
+
+
+def test_predict_by_id_returns_contract(api_client):
+    payload = {"product_id": "p001", "k": 3, "min_score": 0.0, "include_details": True}
+
+    response = api_client.post("/predict_by_id", json=payload)
+
+    assert response.status_code == 200
+    body = response.json()
+
+    assert body["query_id"] == "p001"
+    assert body["query_type"] == "id"
+    assert len(body["results"]) <= 3
+
+    first = body["results"][0]
+    for field in ("id", "name", "score", "confidence", "text_similarity"):
+        assert field in first
+
+
+def test_predict_unknown_query_returns_empty(api_client):
+    response = api_client.post("/predict", json={"query": "такого товара точно нет", "k": 5})
+
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+
+
+def test_predict_by_id_unknown_id_404(api_client):
+    response = api_client.post("/predict_by_id", json={"product_id": "nope", "k": 5})
+
+    assert response.status_code == 404

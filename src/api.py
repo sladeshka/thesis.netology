@@ -1,7 +1,3 @@
-"""
-REST API для системы подбора аналогов.
-"""
-
 import os
 import time
 from contextlib import asynccontextmanager
@@ -18,8 +14,9 @@ from pydantic import BaseModel, Field
 from src.common import LOGGER, ensure_output_layout
 from src.config import CONFIG
 from src.dashboard import build_dashboard_payload, render_dashboard_html
+from src.paths import PIPELINE_MANIFEST_FILE
+from src.pipeline import build_service
 from src.service import AnalogSelectionService
-
 
 API_VERSION = os.getenv("ANALOG_API_VERSION", CONFIG.VERSION)
 PROJECT_NAME = CONFIG.PROJECT_NAME
@@ -65,6 +62,7 @@ class AnalogItem(BaseModel):
     status: Optional[str] = None
     hard_fail: bool = False
     text_similarity: float = Field(ge=0.0, le=1.0)
+    retrieval_score: Optional[float] = None
 
     valid_field_count: int = 0
     core_valid_field_count: int = 0
@@ -101,6 +99,7 @@ class PredictResponse(BaseModel):
     total_candidates_passed: int = 0
 
     catalog_size: int
+    policy_name: Optional[str] = None
     execution_time_ms: float
     timestamp: str
 
@@ -112,6 +111,7 @@ class HealthResponse(BaseModel):
     project: str
     selected_mode: Optional[str] = None
     catalog_size: int = 0
+    policy_name: Optional[str] = None
     message: Optional[str] = None
 
 
@@ -119,7 +119,9 @@ class BusinessParametersResponse(BaseModel):
     version: str
     selected_mode: str
     final_policy_name: Optional[str] = None
+    policy_source: Optional[str] = None
     business_weights: Dict[str, float]
+    retrieval_weights: Dict[str, float]
     tolerances_percent: Dict[str, Optional[float]]
     business_characteristics: List[Dict[str, object]]
 
@@ -136,9 +138,15 @@ class StatsResponse(BaseModel):
     catalog_size: int
     selected_mode: str
     mode_reason: Optional[str] = None
+
     final_policy_name: Optional[str] = None
+    policy_source: Optional[str] = None
+    manifest_fingerprint: Optional[str] = None
+    holdout_fingerprint: Optional[str] = None
 
     business_weights: Dict[str, float]
+    retrieval_weights: Dict[str, float] = Field(default_factory=dict)
+    tolerances_percent: Dict[str, Optional[float]] = Field(default_factory=dict)
     valid_coverage: Dict[str, float]
 
     source_quality: Optional[Dict[str, Any]] = None
@@ -162,40 +170,55 @@ service: Optional[AnalogSelectionService] = None
 system_ready: bool = False
 
 
+def _resolve_manifest_path() -> Path:
+    env_path = os.getenv("ANALOG_MANIFEST_PATH")
+
+    if env_path:
+        return Path(env_path)
+
+    artifacts = ensure_output_layout(CONFIG.OUTPUT_DIR)
+    candidate = artifacts["root"] / "models" / "final_pipeline_manifest.json"
+
+    if candidate.exists():
+        return candidate
+
+    return Path(PIPELINE_MANIFEST_FILE)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global service, system_ready
 
     LOGGER.info("Запуск API v%s", API_VERSION)
 
-    artifacts = ensure_output_layout(CONFIG.OUTPUT_DIR)
+    ensure_output_layout(CONFIG.OUTPUT_DIR)
 
-    policy_candidates = [
-        artifacts["metrics"] / "final_recommended_tolerances.json",
-        Path("artifacts/metrics/final_recommended_tolerances.json"),
-    ]
-
-    policy_path = None
-    for candidate in policy_candidates:
-        if candidate.exists():
-            policy_path = candidate
-            break
-
-    service = AnalogSelectionService(
+    manifest_path = _resolve_manifest_path()
+    service = build_service(
         config=CONFIG,
-        policy_path=policy_path,
+        manifest_path=manifest_path,
+        strict=True,
         enable_source_quality_validation=True,
     )
 
     data_path = Path(CONFIG.DATA_PATH)
-    if data_path.exists():
-        service.initialize(data_path=data_path)
-        system_ready = True
-        LOGGER.info("Система готова. Каталог: %d", service.catalog_size)
-    else:
+
+    if not data_path.exists():
         LOGGER.error("Каталог не найден: %s", data_path)
         system_ready = False
         raise RuntimeError(f"Каталог не найден: {data_path}")
+
+    service.initialize(data_path=data_path)
+    system_ready = True
+
+    stats = service.get_stats()
+
+    LOGGER.info(
+        "Система готова. Каталог: %d, политика: %s, manifest: %s",
+        service.catalog_size,
+        service.final_policy_name,
+        stats.get("manifest_fingerprint"),
+    )
 
     yield
 
@@ -215,7 +238,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -258,6 +281,7 @@ def _to_analog_item(result: Dict[str, Any], include_details: bool) -> AnalogItem
         status=result.get("status"),
         hard_fail=bool(result.get("hard_fail", False)),
         text_similarity=float(result.get("text_similarity", 0.0)),
+        retrieval_score=result.get("retrieval_score"),
         valid_field_count=int(result.get("valid_field_count", 0)),
         core_valid_field_count=int(result.get("core_valid_field_count", 0)),
         valid_fields=result.get("valid_fields", []) or [],
@@ -281,10 +305,13 @@ def _to_analog_item(result: Dict[str, Any], include_details: bool) -> AnalogItem
 
 def _detect_query_type(
     request_query: str,
-    query_id: str,
+    query_id: Optional[str],
     service_result: Dict[str, Any],
 ) -> str:
     query_clean = str(request_query).strip()
+
+    if query_id is None:
+        return "not_found"
 
     if query_clean == str(query_id).strip():
         return "id"
@@ -297,6 +324,26 @@ def _detect_query_type(
     return "text"
 
 
+def _empty_predict_response(
+    request: PredictRequest | PredictByIdRequest,
+    query: str,
+) -> PredictResponse:
+    return PredictResponse(
+        query=query,
+        query_id=None,
+        query_type="not_found",
+        k=request.k,
+        results=[],
+        total_candidates_generated=0,
+        total_candidates_validated=0,
+        total_candidates_passed=0,
+        catalog_size=service.catalog_size if service else 0,
+        policy_name=service.final_policy_name if service else None,
+        execution_time_ms=0.0,
+        timestamp=datetime.now().isoformat(),
+    )
+
+
 @app.get("/health", response_model=HealthResponse)
 async def health_check():
     if system_ready and service is not None:
@@ -307,6 +354,7 @@ async def health_check():
             project=PROJECT_NAME,
             selected_mode=service.selected_mode,
             catalog_size=service.catalog_size,
+            policy_name=service.final_policy_name,
             message="Система готова к подбору аналогов",
         )
 
@@ -328,7 +376,9 @@ async def get_business_parameters():
         version=API_VERSION,
         selected_mode=service.selected_mode,
         final_policy_name=service.final_policy_name,
+        policy_source=service.tolerances_source,
         business_weights=service.get_business_weights(),
+        retrieval_weights=service.get_retrieval_weights(),
         tolerances_percent=service.get_tolerances(),
         business_characteristics=[
             {
@@ -365,31 +415,13 @@ async def predict_analogs(request: PredictRequest):
     query_id = service.find_query_id(request.query)
 
     if query_id is None:
-        return PredictResponse(
-            query=request.query,
-            query_id=None,
-            query_type="not_found",
-            k=request.k,
-            results=[],
-            total_candidates_generated=0,
-            total_candidates_validated=0,
-            total_candidates_passed=0,
-            catalog_size=service.catalog_size,
-            execution_time_ms=(time.time() - start_time) * 1000.0,
-            timestamp=datetime.now().isoformat(),
-        )
+        return _empty_predict_response(request, request.query)
 
     service_result = service.get_analogs_by_id(
         product_id=query_id,
         k=request.k,
         min_score=request.min_score,
         include_details=request.include_details,
-    )
-
-    query_type = _detect_query_type(
-        request_query=request.query,
-        query_id=query_id,
-        service_result=service_result,
     )
 
     results = [
@@ -400,13 +432,16 @@ async def predict_analogs(request: PredictRequest):
     return PredictResponse(
         query=request.query,
         query_id=query_id,
-        query_type=query_type,
+        query_type=_detect_query_type(request.query, query_id, service_result),
         k=request.k,
         results=results,
         total_candidates_generated=int(service_result.get("total_candidates_generated", 0)),
         total_candidates_validated=int(service_result.get("total_candidates_validated", 0)),
-        total_candidates_passed=int(service_result.get("total_candidates_passed", len(results))),
+        total_candidates_passed=int(
+            service_result.get("total_candidates_passed", len(results))
+        ),
         catalog_size=service.catalog_size,
+        policy_name=service.final_policy_name,
         execution_time_ms=(time.time() - start_time) * 1000.0,
         timestamp=datetime.now().isoformat(),
     )
@@ -441,8 +476,11 @@ async def predict_analogs_by_id(request: PredictByIdRequest):
         results=results,
         total_candidates_generated=int(service_result.get("total_candidates_generated", 0)),
         total_candidates_validated=int(service_result.get("total_candidates_validated", 0)),
-        total_candidates_passed=int(service_result.get("total_candidates_passed", len(results))),
+        total_candidates_passed=int(
+            service_result.get("total_candidates_passed", len(results))
+        ),
         catalog_size=service.catalog_size,
+        policy_name=service.final_policy_name,
         execution_time_ms=(time.time() - start_time) * 1000.0,
         timestamp=datetime.now().isoformat(),
     )
@@ -457,7 +495,12 @@ async def get_stats():
             selected_mode="not_initialized",
             mode_reason="Система не инициализирована",
             final_policy_name=None,
+            policy_source=None,
+            manifest_fingerprint=None,
+            holdout_fingerprint=None,
             business_weights={},
+            retrieval_weights={},
+            tolerances_percent={},
             valid_coverage={},
             source_quality=None,
             analogs_pass_rate=None,
@@ -472,7 +515,12 @@ async def get_stats():
         selected_mode=stats["selected_mode"],
         mode_reason=stats.get("mode_reason"),
         final_policy_name=stats.get("final_policy_name"),
+        policy_source=stats.get("policy_source"),
+        manifest_fingerprint=stats.get("manifest_fingerprint"),
+        holdout_fingerprint=stats.get("holdout_fingerprint"),
         business_weights=stats["business_weights"],
+        retrieval_weights=stats.get("retrieval_weights", {}),
+        tolerances_percent=stats.get("tolerances_percent", {}),
         valid_coverage=stats["valid_coverage"],
         source_quality=stats.get("source_quality"),
         analogs_pass_rate=stats.get("analogs_pass_rate"),

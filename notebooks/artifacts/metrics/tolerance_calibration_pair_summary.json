@@ -1,8 +1,5 @@
 {
-  "n_calibration_pairs": 17537,
-  "n_calibration_positive": 12725,
-  "n_calibration_negative": 4812,
-  "n_control_pairs": 4449,
-  "n_control_positive": 3243,
-  "n_control_negative": 1206
+  "n_calibration_pairs": 13217,
+  "n_calibration_positive": 9605,
+  "n_calibration_negative": 3612
 }

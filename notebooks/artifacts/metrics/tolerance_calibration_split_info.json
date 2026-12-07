@@ -1,7 +1,0 @@
-{
-  "n_evaluable_queries_total": 2006,
-  "n_calibration_queries": 1604,
-  "n_control_queries": 402,
-  "n_calibration_true_pairs": 12725,
-  "n_control_true_pairs": 3243
-}
