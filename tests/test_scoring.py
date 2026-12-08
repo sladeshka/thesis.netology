@@ -1,6 +1,7 @@
 """Тесты базовой бизнес-оценки на синтетических парах."""
 
 import pandas as pd
+import pytest
 
 from src.config import CONFIG
 from src.scoring import business_pair_score, build_business_context

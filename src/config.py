@@ -159,7 +159,11 @@ class AnalogConfig:
     DEFAULT_K: int = 10
     DEFAULT_MIN_SCORE: float = 0.0
     TFIDF_MAX_FEATURES: int = 50000
-    ALLOW_DEMO_CATALOG: bool = False
+    DISTANCE_METRICS: List[str] = field(
+        default_factory=lambda: ["cosine", "euclidean", "manhattan"]
+    )
+    DISTANCE_ABLATION_MAX_QUERIES: int = 300
+    DISTANCE_K_LIST: List[int] = field(default_factory=lambda: [1, 3, 5, 10])
 
 
 CONFIG = AnalogConfig()

@@ -1,0 +1,69 @@
+{
+  "source_quality_metrics": {
+    "threshold": 0.6,
+    "total_pairs": 28174,
+    "evaluable_pairs": 15968,
+    "uncheckable_pairs": 12206,
+    "evaluable_rate": 0.5667636828281394,
+    "uncheckable_rate": 0.43323631717186056,
+    "passed_all": 15135,
+    "pass_rate_all": 0.5371974160573578,
+    "passed_evaluable": 15135,
+    "pass_rate_evaluable": 0.9478331663326653,
+    "failed_score_all": 0,
+    "failed_hard_fail_all": 833,
+    "failed_no_valid_feature_data_all": 12206,
+    "failed_score_evaluable": 0,
+    "failed_hard_fail_evaluable": 833,
+    "mean_score_evaluable": 0.9189979780715627,
+    "mean_confidence_evaluable": 0.8611232882431529
+  },
+  "all_pairs_validation": {
+    "threshold": 0.6,
+    "min_confidence": 0.0,
+    "total_checked": 28174,
+    "passed": 15135,
+    "failed": 13039,
+    "failed_hard_fail": 833,
+    "failed_score": 0,
+    "failed_no_valid_feature_data": 12206,
+    "failed_low_confidence": 0,
+    "evaluable_total": 15968,
+    "evaluable_rate": 0.5667636828281394,
+    "pass_rate": 0.5371974160573578,
+    "pass_rate_evaluable": 0.9478331663326653,
+    "mean_score": 0.7374728371493828,
+    "mean_confidence": 0.4880534062137668,
+    "hard_fail_field_counts": {
+      "min_operating_temp_c": 833
+    }
+  },
+  "evaluable_pairs_validation": {
+    "threshold": 0.6,
+    "min_confidence": 0.0,
+    "total_checked": 15968,
+    "passed": 15135,
+    "failed": 833,
+    "failed_hard_fail": 833,
+    "failed_score": 0,
+    "failed_no_valid_feature_data": 0,
+    "failed_low_confidence": 0,
+    "evaluable_total": 15968,
+    "evaluable_rate": 1.0,
+    "pass_rate": 0.9478331663326653,
+    "pass_rate_evaluable": 0.9478331663326653,
+    "mean_score": 0.9189979780715627,
+    "mean_confidence": 0.8611232882431529,
+    "hard_fail_field_counts": {
+      "min_operating_temp_c": 833
+    }
+  },
+  "evaluable_stats": {
+    "total_pairs": 28174,
+    "evaluable_pairs": 15968,
+    "uncheckable_pairs": 12206,
+    "evaluable_rate": 0.5667636828281394,
+    "queries_total": 2140,
+    "queries_with_evaluable_analogs": 2006
+  }
+}

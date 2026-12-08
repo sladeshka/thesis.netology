@@ -7,6 +7,7 @@ import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+from src.common import LOGGER
 
 CORE_NUMERIC_FIELDS = [
     "area_m2",
@@ -28,12 +29,19 @@ CATEGORICAL_FIELDS = [
     "energy_class",
 ]
 
+DUPLICATE_COLUMNS = [
+    "duplicate_group_id",
+    "duplicate_group_size",
+    "is_primary_card",
+]
 
-def build_feature_df(core_df: pd.DataFrame) -> pd.DataFrame:
+
+def build_feature_df(
+    core_df: pd.DataFrame,
+    with_duplicates: bool = True,
+) -> pd.DataFrame:
     """
     Строит feature_df из core_df.
-
-    Это логика из ноутбука 03_feature_engineering.ipynb.
     """
     feature_df = core_df.copy()
 
@@ -43,7 +51,9 @@ def build_feature_df(core_df: pd.DataFrame) -> pd.DataFrame:
 
     for col in BINARY_FIELDS:
         if col in feature_df.columns:
-            feature_df[col] = feature_df[col].map(lambda x: None if pd.isna(x) else x)
+            feature_df[col] = feature_df[col].map(
+                lambda x: None if pd.isna(x) else x
+            )
 
     if "analogs" in feature_df.columns:
         feature_df["has_any_analogs"] = (
@@ -55,6 +65,7 @@ def build_feature_df(core_df: pd.DataFrame) -> pd.DataFrame:
     feature_df["core_numeric_present_count"] = (
         feature_df[CORE_NUMERIC_FIELDS].notna().sum(axis=1)
     )
+
     feature_df["core_numeric_completeness"] = (
         feature_df["core_numeric_present_count"] / len(CORE_NUMERIC_FIELDS)
     )
@@ -70,6 +81,19 @@ def build_feature_df(core_df: pd.DataFrame) -> pd.DataFrame:
         feature_df["brand_present"] = (
             feature_df["normalized_name"].fillna("").str.len().gt(0).astype(int)
         )
+
+    if with_duplicates:
+        try:
+            from src.duplicates import annotate_duplicates
+
+            feature_df = annotate_duplicates(feature_df)
+
+        except Exception as exc:
+            LOGGER.warning("Не удалось пометить дубли: %s", exc)
+
+            feature_df["duplicate_group_id"] = feature_df["id"].astype(str)
+            feature_df["duplicate_group_size"] = 1
+            feature_df["is_primary_card"] = 1
 
     return feature_df
 
@@ -92,18 +116,21 @@ def build_tfidf_matrix(
     )
 
     X_text = vectorizer.fit_transform(names.fillna("").astype(str))
+
     return vectorizer, X_text
 
 
 def build_text_sim_matrix(
     vectorizer: TfidfVectorizer,
     names: pd.Series,
+    dtype=np.float32,
 ) -> np.ndarray:
     """
     Строит dense-матрицу cosine similarity.
     """
     X_text = vectorizer.transform(names.fillna("").astype(str))
-    return cosine_similarity(X_text, X_text).astype(np.float32)
+
+    return cosine_similarity(X_text, X_text).astype(dtype)
 
 
 def build_id_to_pos(feature_df: pd.DataFrame) -> Dict[str, int]:

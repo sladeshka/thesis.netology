@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -43,15 +43,35 @@ DIFF_FUNCTIONS = {
     "category_exact": category_mismatch,
 }
 
+_POLICY_TOLERANCE_COLUMN_CANDIDATES = {
+    "Текущий": [
+        "current_tolerance_percent",
+    ],
+    "По данным (Юден)": [
+        "data_driven_tolerance_percent",
+    ],
+    "Безопасный": [
+        "business_safe_tolerance_percent",
+    ],
+    "Огранич. FPR 20%": [
+        f"precision_limited_tolerance_fpr_{FPR_LIMIT:.2f}_percent",
+        f"precision_limited_tolerance_percent_fpr_{FPR_LIMIT:.2f}",
+    ],
+    "С защитой recall": [
+        "recall_protected_tolerance_percent",
+    ],
+    "Итоговый рекомендуемый": [
+        "final_recommended_tolerance_percent",
+    ],
+}
+
 
 def _metrics_at_tolerance(
     positive_diffs: List[float],
     negative_diffs: List[float],
     tolerance_percent: Optional[float],
 ) -> Tuple[float, float]:
-    """
-    Считает TPR и FPR для заданного tolerance в процентах.
-    """
+    """Считает TPR и FPR для заданного tolerance в процентах."""
     if tolerance_percent is None:
         return np.nan, np.nan
 
@@ -78,9 +98,7 @@ def build_final_policy_before_after(
     final_ctx: BusinessContext,
     fields: List[str],
 ) -> pd.DataFrame:
-    """
-    Строит таблицу TPR/FPR до и после применения финальной tolerance policy.
-    """
+    """Строит таблицу TPR/FPR до и после применения финальной tolerance policy."""
     rows = []
 
     for field_name in fields:
@@ -153,12 +171,7 @@ def plot_policy_comparison_bars(
     precision3_target: float = PRECISION3_TARGET,
     final_recommendations_df: Optional[pd.DataFrame] = None,
 ) -> None:
-    """
-    Три панели:
-    1) Top-1 по политикам
-    2) Precision@3 по политикам
-    3) Допуск: текущий vs рекомендуемый
-    """
+    """Три панели: Top-1 по политикам, Precision@3 по политикам, допуски до и после."""
     fig, axes = plt.subplots(1, 3, figsize=(18, 6))
 
     policy_metrics_df = policy_table.reset_index()
@@ -177,9 +190,6 @@ def plot_policy_comparison_bars(
         plt.show()
         return
 
-    # ------------------------------------------------------------
-    # Панель 1: Top-1
-    # ------------------------------------------------------------
     if "top1_hit_rate" in policy_metrics_df.columns:
         top1_df = policy_metrics_df[["policy", "top1_hit_rate"]].copy()
         top1_df["top1_percent"] = top1_df["top1_hit_rate"].fillna(0) * 100.0
@@ -205,13 +215,12 @@ def plot_policy_comparison_bars(
         )
         axes[0].axis("off")
 
-    # ------------------------------------------------------------
-    # Панель 2: Precision@3
-    # ------------------------------------------------------------
     if "precision@3" in policy_metrics_df.columns:
         precision_df = policy_metrics_df[["policy", "precision@3"]].copy()
         precision_df["precision_percent"] = precision_df["precision@3"].fillna(0) * 100.0
-        precision_df["policy_ru"] = precision_df["policy"].map(POLICY_RU).fillna(precision_df["policy"])
+        precision_df["policy_ru"] = precision_df["policy"].map(POLICY_RU).fillna(
+            precision_df["policy"]
+        )
 
         colors_precision = [
             "#d62728" if policy == final_policy_name else "#9ecae1"
@@ -223,12 +232,14 @@ def plot_policy_comparison_bars(
             precision_df["precision_percent"],
             color=colors_precision,
         )
+
         axes[1].axhline(
             precision3_target * 100.0,
             color="black",
             linestyle="--",
             label=f"Целевое значение = {precision3_target:.0%}",
         )
+
         axes[1].set_title("Точность@3 по политикам")
         axes[1].set_ylabel("%")
         axes[1].tick_params(axis="x", rotation=20)
@@ -244,9 +255,6 @@ def plot_policy_comparison_bars(
         )
         axes[1].axis("off")
 
-    # ------------------------------------------------------------
-    # Панель 3: Допуск: текущий vs рекомендуемый
-    # ------------------------------------------------------------
     third_panel_drawn = False
 
     if final_recommendations_df is not None and not final_recommendations_df.empty:
@@ -273,15 +281,20 @@ def plot_policy_comparison_bars(
                 var_name="variant",
                 value_name="tolerance_percent",
             )
+
             melted_fields = melted_fields.dropna()
 
             if not melted_fields.empty:
-                melted_fields["variant"] = melted_fields["variant"].map(
-                    {
-                        "current_tolerance_percent": "Текущий",
-                        "final_recommended_tolerance_percent": "Итоговый рекомендуемый",
-                    }
-                ).fillna(melted_fields["variant"])
+                melted_fields["variant"] = (
+                    melted_fields["variant"]
+                    .map(
+                        {
+                            "current_tolerance_percent": "Текущий",
+                            "final_recommended_tolerance_percent": "Итоговый рекомендуемый",
+                        }
+                    )
+                    .fillna(melted_fields["variant"])
+                )
 
                 sns.barplot(
                     data=melted_fields,
@@ -294,6 +307,7 @@ def plot_policy_comparison_bars(
                         "Итоговый рекомендуемый": "#1f77b4",
                     },
                 )
+
                 third_panel_drawn = True
             else:
                 axes[2].text(
@@ -326,6 +340,7 @@ def plot_policy_comparison_bars(
     axes[2].set_title("Допуск: текущий vs рекомендуемый")
     axes[2].set_ylabel("Допуск, %")
     axes[2].tick_params(axis="x", rotation=30)
+
     if third_panel_drawn:
         axes[2].legend()
         axes[2].grid(axis="y", alpha=0.3)
@@ -335,8 +350,39 @@ def plot_policy_comparison_bars(
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.show()
+
+
+def _get_cmap(index: int):
+    """Цвет из палитры tab10. plt.cm.tab10 удалён в matplotlib >= 3.9."""
+    try:
+        from matplotlib import colormaps
+
+        return colormaps["tab10"](index)
+    except Exception:
+        return plt.get_cmap("tab10")(index)
+
+
+def _normalize_radar_values(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[str]]:
+    """
+    Нормализация метрик в диапазон [0.2, 1.0].
+    """
+    min_vals = df.min(axis=0)
+    max_vals = df.max(axis=0)
+
+    safe_range = (max_vals - min_vals).replace(0, 1.0)
+
+    normalized = 0.2 + 0.8 * (df - min_vals) / safe_range
+
+    constant_metrics = [
+        metric
+        for metric in df.columns
+        if float(max_vals[metric] - min_vals[metric]) == 0.0
+    ]
+
+    return normalized, constant_metrics
 
 
 def plot_policy_metrics_radar(
@@ -344,13 +390,14 @@ def plot_policy_metrics_radar(
     final_policy_name: str,
     output_path: Path,
     fallback_output_path: Optional[Path] = None,
-) -> None:
+) -> Optional[Path]:
     """
-    Радар-диаграмма по метрикам политик.
+    Радар-диаграмма по метрикам политик допусков.
+    """
+    if policy_table is None or policy_table.empty:
+        LOGGER.warning("policy_table пуст — radar chart не построен")
+        return None
 
-    Если метрик меньше 3 — рисует fallback bar plot.
-    Если fallback_output_path не задан, fallback сохраняется в тот же output_path.
-    """
     radar_metrics_requested = [
         "top1_hit_rate",
         "mrr",
@@ -366,99 +413,176 @@ def plot_policy_metrics_radar(
     ]
 
     if not radar_metrics:
-        raise ValueError(
-            "Для radar chart не найдено ни одной метрики в policy_table."
+        LOGGER.warning(
+            "Не найдено ни одной метрики для radar chart. "
+            "Колонки в таблице: %s",
+            list(policy_table.columns),
         )
+        return None
 
-    radar_df = policy_table[radar_metrics].copy().fillna(0.0)
+    radar_df = (
+        policy_table[radar_metrics]
+        .apply(pd.to_numeric, errors="coerce")
+        .fillna(0.0)
+    )
 
-    # ------------------------------------------------------------
-    # Fallback: bar plot
-    # ------------------------------------------------------------
     if len(radar_metrics) < 3:
-        plot_df = (
-            radar_df
-            .reset_index()
-            .melt(
-                id_vars="policy",
-                var_name="metric",
-                value_name="value",
-            )
+        plot_df = radar_df.reset_index().melt(
+            id_vars="policy",
+            var_name="metric",
+            value_name="value",
         )
+
         plot_df["policy"] = plot_df["policy"].map(POLICY_RU).fillna(plot_df["policy"])
         plot_df["metric"] = plot_df["metric"].map(METRIC_RU).fillna(plot_df["metric"])
 
-        plt.figure(figsize=(10, 5))
-        sns.barplot(data=plot_df, x="policy", y="value", hue="metric")
-        plt.title("Метрики политик (запасной вариант)")
-        plt.ylabel("Значение метрики")
-        plt.xticks(rotation=20)
-        plt.tight_layout()
-
-        fallback_path = Path(fallback_output_path) if fallback_output_path else Path(output_path)
+        fallback_path = Path(fallback_output_path if fallback_output_path else output_path)
         fallback_path.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(fallback_path, dpi=150, bbox_inches="tight")
-        plt.show()
-        return
 
-    # ------------------------------------------------------------
-    # Radar plot
-    # ------------------------------------------------------------
-    min_vals = radar_df.min(axis=0)
-    max_vals = radar_df.max(axis=0)
-    safe_range = (max_vals - min_vals).replace(0, 1)
-    radar_norm = 0.2 + 0.8 * (radar_df - min_vals) / safe_range
+        fig, ax = plt.subplots(figsize=(10, 5))
+
+        sns.barplot(
+            data=plot_df,
+            x="policy",
+            y="value",
+            hue="metric",
+            ax=ax,
+        )
+
+        ax.set_title("Метрики политик (запасной вариант: метрик меньше трёх)")
+        ax.set_ylabel("Значение метрики")
+        ax.tick_params(axis="x", rotation=20)
+        ax.grid(axis="y", alpha=0.3)
+        ax.legend(fontsize=8)
+
+        fig.tight_layout()
+        fig.savefig(fallback_path, dpi=150, bbox_inches="tight")
+        plt.show()
+
+        LOGGER.info("Fallback bar plot сохранён: %s", fallback_path)
+
+        return fallback_path
+
+    radar_normalized, constant_metrics = _normalize_radar_values(radar_df)
+
+    if constant_metrics:
+        LOGGER.warning(
+            "По метрикам %s политики не различаются — на радаре они плоские. "
+            "Обычно это значит, что расчёт не прошёл.",
+            constant_metrics,
+        )
 
     angles = np.linspace(0, 2 * np.pi, len(radar_metrics), endpoint=False).tolist()
-    angles += angles[:1]
+    angles_closed = angles + angles[:1]
 
     fig, ax = plt.subplots(figsize=(9, 9), subplot_kw=dict(polar=True))
 
-    for idx, policy in enumerate(radar_norm.index):
-        values = radar_norm.loc[policy].tolist()
+    for idx, policy in enumerate(radar_normalized.index):
+        values = radar_normalized.loc[policy].tolist()
         values += values[:1]
 
-        color = "#d62728" if policy == final_policy_name else plt.cm.tab10(idx)
+        is_final = policy == final_policy_name
+        color = "#d62728" if is_final else _get_cmap(idx)
 
         ax.plot(
-            angles,
+            angles_closed,
             values,
             label=POLICY_RU.get(policy, policy),
             color=color,
-            linewidth=3 if policy == final_policy_name else 1.6,
-        )
-        ax.fill(
-            angles,
-            values,
-            color=color,
-            alpha=0.25 if policy == final_policy_name else 0.08,
+            linewidth=3.0 if is_final else 1.6,
         )
 
-    ax.set_xticks(angles[:-1])
+        ax.fill(
+            angles_closed,
+            values,
+            color=color,
+            alpha=0.25 if is_final else 0.08,
+        )
+
+    ax.set_xticks(angles)
     ax.set_xticklabels(
         [METRIC_RU.get(metric, metric) for metric in radar_metrics],
         fontsize=10,
     )
-    ax.set_ylim(0, 1.15)
-    ax.set_title("Радар-диаграмма: нормализованные метрики политик", pad=24)
-    ax.legend(loc="upper right", bbox_to_anchor=(1.35, 1.1))
 
-    plt.tight_layout()
+    ax.set_ylim(0, 1.15)
+    ax.set_title(
+        "Радар-диаграмма: нормализованные метрики политик\n"
+        "Значения приведены к [0.2, 1.0] внутри каждой метрики",
+        pad=24,
+        fontsize=12,
+    )
+
+    ax.legend(
+        loc="upper right",
+        bbox_to_anchor=(1.35, 0.10),
+        frameon=True,
+    )
+
+    ax.grid(alpha=0.3)
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.show()
 
+    LOGGER.info("Radar chart сохранён: %s", output_path)
 
-def plot_tolerance_policy_heatmap(
+    return output_path
+
+
+def plot_policy_radar_safe(
+    policy_table: pd.DataFrame,
+    final_policy_name: str,
+    output_path: Path,
+    fallback_output_path: Optional[Path] = None,
+) -> Optional[Path]:
+    """Обёртка над plot_policy_metrics_radar, не дающая упасть ноутбуку из-за графика."""
+    if policy_table is None or policy_table.empty:
+        LOGGER.warning("policy_table пуст — radar chart пропущен")
+        return None
+
+    try:
+        return plot_policy_metrics_radar(
+            policy_table=policy_table,
+            final_policy_name=final_policy_name,
+            output_path=output_path,
+            fallback_output_path=fallback_output_path,
+        )
+    except Exception as exc:
+        LOGGER.warning(
+            "Не удалось построить radar chart: %s (%s). Продолжаем без графика.",
+            exc,
+            type(exc).__name__,
+        )
+
+        return None
+
+
+def _resolve_policy_column(
+    heatmap_df: pd.DataFrame,
+    column_candidates: List[str],
+) -> Optional[str]:
+    """Возвращает первое существующее имя колонки из списка кандидатов."""
+    for column in column_candidates:
+        if column in heatmap_df.columns:
+            return column
+
+    return None
+
+
+def build_tolerance_policy_heatmap_df(
     tolerance_summary_extended_df: pd.DataFrame,
     final_percent_map: Dict[str, Optional[float]],
-    output_path: Path,
-) -> None:
+) -> Tuple[pd.DataFrame, List[str]]:
     """
-    Heatmap сравнения допусков по политикам.
+    Готовит матрицу «признак × политика» для heatmap.
     """
+    if tolerance_summary_extended_df is None or tolerance_summary_extended_df.empty:
+        return pd.DataFrame(), []
+
     heatmap_df = tolerance_summary_extended_df.copy()
 
     heatmap_df["final_recommended_tolerance_percent"] = pd.to_numeric(
@@ -466,46 +590,82 @@ def plot_tolerance_policy_heatmap(
         errors="coerce",
     )
 
-    policy_columns = {
-        "Текущий": "current_tolerance_percent",
-        "По данным (Юден)": "data_driven_tolerance_percent",
-        "Безопасный": "business_safe_tolerance_percent",
-        "Огранич. FPR 20%": f"precision_limited_tolerance_percent_fpr_{FPR_LIMIT:.2f}",
-        "Итоговый рекомендуемый": "final_recommended_tolerance_percent",
-    }
+    matrix: Dict[str, pd.Series] = {}
+    skipped_policies: List[str] = []
 
-    existing_policy_columns = {
-        name: column
-        for name, column in policy_columns.items()
-        if column in heatmap_df.columns
-    }
+    for policy_label, column_candidates in _POLICY_TOLERANCE_COLUMN_CANDIDATES.items():
+        column = _resolve_policy_column(heatmap_df, column_candidates)
+
+        if column is None:
+            skipped_policies.append(policy_label)
+            continue
+
+        matrix[policy_label] = heatmap_df.set_index("field")[column].astype(float)
+
+    if not matrix:
+        return pd.DataFrame(), skipped_policies
+
+    return pd.DataFrame(matrix).sort_index(), skipped_policies
+
+
+def plot_tolerance_policy_heatmap(
+    tolerance_summary_extended_df: pd.DataFrame,
+    final_percent_map: Dict[str, Optional[float]],
+    output_path: Path,
+) -> Optional[Path]:
+    """
+    Heatmap сравнения допусков по политикам.
+    """
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    matrix, skipped_policies = build_tolerance_policy_heatmap_df(
+        tolerance_summary_extended_df=tolerance_summary_extended_df,
+        final_percent_map=final_percent_map,
+    )
+
+    if matrix.empty:
+        LOGGER.warning(
+            "Нет ни одной колонки с допусками — heatmap не построен. "
+            "Колонки таблицы: %s",
+            list(tolerance_summary_extended_df.columns)
+            if tolerance_summary_extended_df is not None
+            else [],
+        )
+
+        return None
+
+    if skipped_policies:
+        LOGGER.warning(
+            "Политики не найдены в таблице и выпали из heatmap: %s",
+            skipped_policies,
+        )
+
+    annot_df = matrix.round(1).where(matrix.notna(), "—")
+    mask = matrix.isna()
 
     fig, ax = plt.subplots(figsize=(12, 7))
 
-    if not existing_policy_columns:
-        ax.text(
-            0.5,
-            0.5,
-            "Нет столбцов допусков для построения heatmap",
-            ha="center",
-            va="center",
+    flat_values = matrix.to_numpy(dtype=float).ravel()
+    finite_values = flat_values[np.isfinite(flat_values)]
+
+    vmax = float(finite_values.max()) if finite_values.size else 1.0
+
+    if matrix.notna().any().any():
+        sns.heatmap(
+            matrix,
+            annot=annot_df,
+            fmt="",
+            cmap="YlGnBu",
+            mask=mask,
+            linewidths=0.5,
+            linecolor="#dddddd",
+            cbar_kws={"label": "Допуск, %"},
+            vmin=0,
+            vmax=vmax,
+            ax=ax,
         )
-        ax.axis("off")
-
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(output_path, dpi=150, bbox_inches="tight")
-        plt.show()
-        return
-
-    matrix = heatmap_df.set_index("field")[list(existing_policy_columns.values())]
-    matrix.columns = list(existing_policy_columns.keys())
-    matrix = matrix.sort_index()
-
-    annot_df = matrix.round(1).where(matrix.notna(), "-")
-    mask = matrix.isna()
-
-    if matrix.empty or not matrix.notna().any().any():
+    else:
         ax.text(
             0.5,
             0.5,
@@ -514,33 +674,63 @@ def plot_tolerance_policy_heatmap(
             va="center",
         )
         ax.axis("off")
-    else:
-        flat_values = matrix.to_numpy(dtype=float).ravel()
-        finite_values = flat_values[np.isfinite(flat_values)]
-        vmax = float(finite_values.max()) if finite_values.size else 1.0
 
-        sns.heatmap(
-            matrix,
-            annot=annot_df,
-            fmt="",
-            cmap="YlGnBu",
-            mask=mask,
-            linewidths=0.5,
-            cbar_kws={"label": "Допуск, %"},
-            vmin=0,
-            vmax=vmax,
-            ax=ax,
-        )
+    ax.set_title("Сравнение допусков по политикам", pad=16, fontsize=13)
+    ax.set_xlabel("")
+    ax.set_ylabel("")
 
-    ax.set_title("Сравнение допусков по политикам", pad=16)
     plt.xticks(rotation=30, horizontalalignment="right")
     plt.yticks(rotation=0)
-    plt.tight_layout()
 
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.show()
+
+    LOGGER.info("Heatmap допусков сохранён: %s", output_path)
+
+    return output_path
+
+
+def ensure_business_auc(
+    policy_comparison_df: pd.DataFrame,
+    feature_df: pd.DataFrame,
+    pair_df: pd.DataFrame,
+    policy_contexts: Dict[str, BusinessContext],
+    config: Any,
+    max_pairs: int = 30000,
+    random_state: int = 42,
+) -> pd.DataFrame:
+    """
+    Добавляет в таблицу сравнения политик столбец business_auc.
+    """
+    from src.scoring import evaluate_business_score_auc
+
+    if policy_comparison_df is None or policy_comparison_df.empty:
+        return policy_comparison_df
+
+    if "business_auc" not in policy_comparison_df.columns:
+        policy_comparison_df = policy_comparison_df.copy()
+        policy_comparison_df["business_auc"] = np.nan
+
+    for policy_name in policy_comparison_df.index:
+        ctx = policy_contexts.get(policy_name)
+
+        if ctx is None:
+            continue
+
+        auc_result = evaluate_business_score_auc(
+            df=feature_df,
+            pair_df=pair_df,
+            ctx=ctx,
+            max_pairs=max_pairs,
+            random_state=random_state,
+        )
+
+        policy_comparison_df.loc[policy_name, "business_auc"] = (
+            auc_result.get("roc_auc_score")
+        )
+
+    return policy_comparison_df
 
 
 def plot_final_policy_control_before_after(
@@ -548,9 +738,7 @@ def plot_final_policy_control_before_after(
     final_policy_name: str,
     output_path: Path,
 ) -> None:
-    """
-    До/после TPR и FPR на контрольном сплите.
-    """
+    """До/после TPR и FPR на контрольном сплите."""
     if before_after_df is None or before_after_df.empty:
         LOGGER.warning("before_after_df пуст. Пропускаем before/after plot.")
         return
@@ -561,7 +749,8 @@ def plot_final_policy_control_before_after(
 
     if plot_df.empty:
         LOGGER.warning(
-            "No fields with valid before/after control TPR/FPR. Skipping before/after plot."
+            "No fields with valid before/after control TPR/FPR. "
+            "Skipping before/after plot."
         )
         return
 
@@ -577,6 +766,7 @@ def plot_final_policy_control_before_after(
         label="До (текущая)",
         color="#bcbd22",
     )
+
     axes[0].bar(
         x + width / 2,
         plot_df["final_tpr"] * 100.0,
@@ -584,6 +774,7 @@ def plot_final_policy_control_before_after(
         label="После (финальная политика)",
         color="#1f77b4",
     )
+
     axes[0].set_title("TPR на контроле: текущая vs финальная политика")
     axes[0].set_ylabel("%")
     axes[0].grid(axis="y", alpha=0.3)
@@ -598,6 +789,7 @@ def plot_final_policy_control_before_after(
         label="До (текущая)",
         color="#bcbd22",
     )
+
     axes[1].bar(
         x + width / 2,
         plot_df["final_fpr"] * 100.0,
@@ -605,6 +797,7 @@ def plot_final_policy_control_before_after(
         label="После (финальная политика)",
         color="#1f77b4",
     )
+
     axes[1].set_title("FPR на контроле: текущая vs финальная политика")
     axes[1].set_ylabel("%")
     axes[1].grid(axis="y", alpha=0.3)
@@ -613,12 +806,15 @@ def plot_final_policy_control_before_after(
     axes[1].set_xticklabels(plot_df["field"], rotation=30, ha="right")
 
     plt.suptitle(
-        f"Метрики до/после на контроле для политики: {POLICY_RU.get(final_policy_name, final_policy_name)}",
+        f"Метрики до/после на контроле для политики: "
+        f"{POLICY_RU.get(final_policy_name, final_policy_name)}",
         fontsize=14,
     )
+
     plt.tight_layout(rect=[0, 0, 1, 0.94])
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.show()

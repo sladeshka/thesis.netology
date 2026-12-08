@@ -1,0 +1,21 @@
+{
+  "selection_rule": "max top1_hit_rate subject to precision@3 >= target",
+  "precision3_target": 0.5,
+  "best_policy": "precision_limited_fpr_20",
+  "policy_metrics": {
+    "n_queries": 401,
+    "top1_hit_rate": 0.14463840399002495,
+    "mrr": 0.2308395677472984,
+    "mean_n_candidates": 7604.0,
+    "recall@1": 0.029647991561646984,
+    "precision@1": 0.14463840399002495,
+    "recall@3": 0.07817814812323341,
+    "precision@3": 0.1255195344970906,
+    "recall@5": 0.11969993960429855,
+    "precision@5": 0.11820448877805485,
+    "business_auc": 0.9765861696819189,
+    "precision3_ok": false,
+    "precision1_ok": false,
+    "is_best": true
+  }
+}

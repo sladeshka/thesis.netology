@@ -109,10 +109,3 @@ def ensure_output_layout(output_dir: str) -> Dict[str, Path]:
         path.mkdir(parents=True, exist_ok=True)
 
     return paths
-
-
-def project_root_from_cwd() -> Path:
-    root = Path.cwd()
-    while not (root / "src").exists():
-        root = root.parent
-    return root

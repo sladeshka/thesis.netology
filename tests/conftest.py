@@ -1,9 +1,10 @@
 """
-Общие фикстуры. Мини-каталог, чтобы тесты не тащили 189 МБ реального JSON.
+Общие фикстуры.
 """
 
 import json
 from pathlib import Path
+from typing import Any, Dict, List
 
 import pytest
 
@@ -20,8 +21,21 @@ CHAR_REF = "Хладагент"
 CHAR_ENERGY = "Класс энергоэффективности"
 
 
-def _product(pid: str, name: str, code: str, area, cooling, heating,
-             noise, temp, inverter, color, refrigerant, energy, analogs=None):
+def _product(
+    pid: str,
+    name: str,
+    code: str,
+    area,
+    cooling,
+    heating,
+    noise,
+    temp,
+    inverter,
+    color,
+    refrigerant,
+    energy,
+    analogs=None,
+) -> Dict[str, Any]:
     chars = [
         {"Name": CHAR_AREA, "Value": area},
         {"Name": CHAR_COOLING, "Value": cooling},
@@ -33,6 +47,7 @@ def _product(pid: str, name: str, code: str, area, cooling, heating,
         {"Name": CHAR_REF, "Value": refrigerant},
         {"Name": CHAR_ENERGY, "Value": energy},
     ]
+
     return {
         "Id": pid,
         "Name": name,
@@ -43,7 +58,7 @@ def _product(pid: str, name: str, code: str, area, cooling, heating,
 
 
 @pytest.fixture(scope="session")
-def tiny_catalog_records():
+def tiny_catalog_records() -> List[Dict[str, Any]]:
     return [
         _product("p001", "Сплит-система Alpha 09 White", "A-001",
                  25, 2.6, 2.7, 24, -15, "Да", "Белый", "R32", "A++",
@@ -78,7 +93,10 @@ def tiny_catalog_records():
 
 
 @pytest.fixture(scope="session")
-def tiny_catalog_path(tiny_catalog_records, tmp_path_factory):
+def tiny_catalog_path(
+    tiny_catalog_records: List[Dict[str, Any]],
+    tmp_path_factory,
+) -> Path:
     catalog_dir = tmp_path_factory.mktemp("data") / "raw"
     catalog_dir.mkdir(parents=True, exist_ok=True)
     path = catalog_dir / "catalog_products.json"
@@ -90,16 +108,67 @@ def tiny_catalog_path(tiny_catalog_records, tmp_path_factory):
 
 
 @pytest.fixture()
-def configured_paths(tiny_catalog_path, tmp_path, monkeypatch):
-    from src.paths import ARTIFACT_PATHS as REAL_PATHS
-
+def configured_paths(
+    tiny_catalog_path: Path,
+    tmp_path: Path,
+    monkeypatch,
+):
+    """Изолированный artifacts + переход в tmp, чтобы не зацепить боевые файлы."""
     artifacts = tmp_path / "artifacts"
-    for sub in ("data", "processed", "features", "models", "metrics",
-                "reports", "visualizations", "root"):
+
+    for sub in (
+        "root",
+        "data",
+        "processed",
+        "features",
+        "models",
+        "metrics",
+        "reports",
+        "visualizations",
+        "splits",
+        "logs",
+    ):
         (artifacts / sub).mkdir(parents=True, exist_ok=True)
 
     monkeypatch.setattr(CONFIG, "DATA_PATH", str(tiny_catalog_path))
     monkeypatch.setattr(CONFIG, "OUTPUT_DIR", str(artifacts))
-    monkeypatch.setattr(CONFIG, "ALLOW_DEMO_CATALOG", False)
+    monkeypatch.chdir(tmp_path)
 
     return artifacts
+
+
+@pytest.fixture()
+def tiny_manifest_path(configured_paths, tiny_catalog_path):
+    """Манифест боевой конфигурации на мини-каталоге."""
+    from src.pipeline import build_manifest
+
+    path = configured_paths["models"] / "final_pipeline_manifest.json"
+
+    build_manifest(
+        config=CONFIG,
+        policy_name="test_policy",
+        percent_map={
+            "area_m2": 13.0,
+            "cooling_power_kw": 13.0,
+            "heating_power_kw": 13.0,
+            "noise_indoor_db": 20.0,
+            "min_operating_temp_c": 30.0,
+        },
+        split_fingerprint="test_split",
+        output_path=path,
+    )
+
+    return path
+
+
+@pytest.fixture()
+def tiny_service(configured_paths, tiny_manifest_path, tiny_catalog_path):
+    """Боевой сервис на мини-каталоге, без валидации качества источника."""
+    from src.pipeline import build_service
+
+    return build_service(
+        manifest_path=tiny_manifest_path,
+        data_path=tiny_catalog_path,
+        strict=True,
+        enable_source_quality_validation=False,
+    )

@@ -1,0 +1,5 @@
+{
+  "n_features": 6049,
+  "n_documents": 7605,
+  "vectorizer_file": "artifacts/models/tfidf_vectorizer.joblib"
+}

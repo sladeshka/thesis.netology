@@ -1,0 +1,31 @@
+{
+  "gt_variant": "evaluable",
+  "gt_reason": "Полный Analogs содержит ~43% пар без перекрывающихся технических признаков, по ним невозможно ни калибровать допуск, ни оценивать ранжирование. Целевым объявлен технически проверяемый subset.",
+  "threshold": 0.6,
+  "business_weights_source": "config",
+  "full_queries": 2140,
+  "full_pairs": 28174,
+  "evaluable_queries": 2006,
+  "evaluable_pairs": 15968,
+  "selected_mode": "B_business_heuristics_with_weak_evaluable_source",
+  "selected_mode_reason": "Полный Analogs нельзя использовать как чистый эталон из-за низкой проверяемости, но среди технических пар качество высокое. Можно использовать проверяемую часть как слабую разметку и независимые негативы.",
+  "source_quality": {
+    "threshold": 0.6,
+    "total_pairs": 28174,
+    "evaluable_pairs": 15968,
+    "uncheckable_pairs": 12206,
+    "evaluable_rate": 0.5667636828281394,
+    "uncheckable_rate": 0.43323631717186056,
+    "passed_all": 15135,
+    "pass_rate_all": 0.5371974160573578,
+    "passed_evaluable": 15135,
+    "pass_rate_evaluable": 0.9478331663326653,
+    "failed_score_all": 0,
+    "failed_hard_fail_all": 833,
+    "failed_no_valid_feature_data_all": 12206,
+    "failed_score_evaluable": 0,
+    "failed_hard_fail_evaluable": 833,
+    "mean_score_evaluable": 0.9189979780715627,
+    "mean_confidence_evaluable": 0.8611232882431529
+  }
+}

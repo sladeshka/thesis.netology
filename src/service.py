@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -15,6 +15,7 @@ from src.cleaning import (
 )
 from src.common import LOGGER, ensure_output_layout, save_json
 from src.config import AnalogConfig, CONFIG
+from src.duplicates import build_group_map
 from src.features import (
     BINARY_FIELDS,
     CATEGORICAL_FIELDS,
@@ -35,6 +36,7 @@ from src.scoring import (
 )
 from src.tolerance_calibration import build_config_with_recommended_tolerances
 
+
 MANIFEST_SUBPATH = Path("models") / "final_pipeline_manifest.json"
 POLICY_SUBPATH = Path("metrics") / "final_recommended_tolerances.json"
 
@@ -44,7 +46,9 @@ def resolve_policy_paths(
     manifest_path: Optional[str | Path] = None,
     policy_path: Optional[str | Path] = None,
 ) -> Tuple[Optional[Path], Optional[Path]]:
-
+    """
+    Резолвит пути к манифесту и политикам допусков.
+    """
     base = Path(artifacts_dir)
 
     if manifest_path is None:
@@ -52,14 +56,22 @@ def resolve_policy_paths(
             base / MANIFEST_SUBPATH,
             Path("artifacts") / MANIFEST_SUBPATH,
         ]
-        manifest_path = next((c for c in candidates if c.exists()), None)
+
+        manifest_path = next(
+            (candidate for candidate in candidates if candidate.exists()),
+            None,
+        )
 
     if policy_path is None:
         candidates = [
             base / POLICY_SUBPATH,
             Path("artifacts") / POLICY_SUBPATH,
         ]
-        policy_path = next((c for c in candidates if c.exists()), None)
+
+        policy_path = next(
+            (candidate for candidate in candidates if candidate.exists()),
+            None,
+        )
 
     return (
         Path(manifest_path) if manifest_path is not None else None,
@@ -68,6 +80,9 @@ def resolve_policy_paths(
 
 
 class AnalogSelectionService:
+    """
+    Боевой сервис подбора аналогов.
+    """
 
     def __init__(
         self,
@@ -96,6 +111,7 @@ class AnalogSelectionService:
         self.X_text = None
         self.text_sim_matrix = None
         self.id_to_pos: Dict[str, int] = {}
+        self.group_map: Dict[str, str] = {}
 
         self.ctx: Optional[BusinessContext] = None
         self.recommender: Optional[AnalogRecommender] = None
@@ -115,22 +131,36 @@ class AnalogSelectionService:
 
     @property
     def catalog_size(self) -> int:
+        """
+        Размер каталога.
+        """
         if self.feature_df is None:
             return 0
+
         return int(len(self.feature_df))
 
     def get_business_weights(self) -> Dict[str, float]:
+        """
+        Веса бизнес-признаков.
+        """
         if self.ctx is None:
             return {}
+
         return dict(self.ctx.weights)
 
     def get_tolerances(self) -> Dict[str, Optional[float]]:
+        """
+        Допуски бизнес-признаков.
+        """
         if self.ctx is None:
             return {}
+
         return dict(self.ctx.field_to_tolerance)
 
     def get_retrieval_weights(self) -> Dict[str, float]:
-        """Веса retrieval-слоя, с которыми работает сервис."""
+        """
+        Веса retrieval-слоя.
+        """
         return {
             "text": float(self.config.RETRIEVAL_TEXT_WEIGHT),
             "business": float(self.config.RETRIEVAL_BUSINESS_WEIGHT),
@@ -139,6 +169,9 @@ class AnalogSelectionService:
         }
 
     def _load_manifest_dict(self) -> Dict[str, Any]:
+        """
+        Читает манифест.
+        """
         if self.manifest_path is None or not self.manifest_path.exists():
             return {}
 
@@ -150,6 +183,9 @@ class AnalogSelectionService:
             return {}
 
     def _load_policy_file_percent_map(self) -> Tuple[Dict[str, float], Optional[str]]:
+        """
+        Читает файл рекомендуемых допусков.
+        """
         if self.policy_path is None or not self.policy_path.exists():
             return {}, None
 
@@ -183,20 +219,25 @@ class AnalogSelectionService:
         return percent_map, policy_name
 
     def _resolve_policy(self) -> Tuple[Dict[str, float], Optional[str], str]:
+        """
+        Определяет активную политику допусков.
+        """
         manifest = self._load_manifest_dict()
 
         if manifest:
             raw_percent = manifest.get("tolerances_percent") or {}
-
             percent_map: Dict[str, float] = {}
+
             for field_name, value in raw_percent.items():
                 if value is None:
                     continue
+
                 try:
                     if pd.isna(value):
                         continue
                 except Exception:
                     pass
+
                 try:
                     percent_map[str(field_name)] = float(value)
                 except Exception:
@@ -205,6 +246,7 @@ class AnalogSelectionService:
             if percent_map:
                 policy_name = manifest.get("policy_name")
                 policy_name = str(policy_name) if policy_name else "unknown_policy"
+
                 return percent_map, policy_name, "manifest"
 
             LOGGER.warning(
@@ -221,7 +263,11 @@ class AnalogSelectionService:
         return {}, None, "config_default"
 
     def _apply_retrieval_weights(self, manifest: Dict[str, Any]) -> None:
+        """
+        Применяет веса retrieval из манифеста.
+        """
         weights = manifest.get("retrieval_weights") or {}
+
         if not weights:
             return
 
@@ -236,9 +282,15 @@ class AnalogSelectionService:
                 self.get_retrieval_weights(),
             )
         except Exception as exc:
-            LOGGER.warning("Не удалось применить веса retrieval из манифеста: %s", exc)
+            LOGGER.warning(
+                "Не удалось применить веса retrieval из манифеста: %s",
+                exc,
+            )
 
     def _build_context(self) -> BusinessContext:
+        """
+        Строит BusinessContext с активной политикой.
+        """
         percent_map, policy_name, source = self._resolve_policy()
 
         self.tolerances_source = source
@@ -265,8 +317,7 @@ class AnalogSelectionService:
 
         LOGGER.warning(
             "Политика допусков не найдена (manifest=%s, policy=%s). "
-            "Используются допуски из CONFIG. "
-            "Метрики из отчёта к этой конфигурации не относятся.",
+            "Используются допуски из CONFIG.",
             self.manifest_path,
             self.policy_path,
         )
@@ -278,6 +329,9 @@ class AnalogSelectionService:
         raw_records: Optional[Iterable[Dict[str, Any]]] = None,
         data_path: Optional[str | Path] = None,
     ) -> "AnalogSelectionService":
+        """
+        Инициализация сервиса.
+        """
         if raw_records is None:
             if data_path is None:
                 data_path = self.config.DATA_PATH
@@ -301,10 +355,11 @@ class AnalogSelectionService:
             include_brand_like=True,
         )
 
-        feature_df = build_feature_df(core_df)
+        feature_df = build_feature_df(core_df, with_duplicates=True)
         feature_df["id"] = feature_df["id"].astype(str).str.strip()
 
         self.feature_df = feature_df
+        self.group_map = build_group_map(feature_df)
 
         self.vectorizer, self.X_text = build_tfidf_matrix(
             names=feature_df["normalized_name"],
@@ -319,6 +374,7 @@ class AnalogSelectionService:
         self.id_to_pos = build_id_to_pos(feature_df)
 
         self.initialized_manifest = self._load_manifest_dict() or None
+
         if self.initialized_manifest is not None:
             self._apply_retrieval_weights(self.initialized_manifest)
             self.config_source = "manifest"
@@ -341,6 +397,7 @@ class AnalogSelectionService:
             self.evaluable_ground_truth = source_quality_result["evaluable_ground_truth"]
 
             mode_info = choose_analogs_validation_mode(self.source_quality_metrics)
+
             self.selected_mode = mode_info["selected_mode"]
             self.mode_reason = mode_info["reason"]
         else:
@@ -369,17 +426,77 @@ class AnalogSelectionService:
         return self
 
     def _require_ready(self) -> None:
+        """
+        Проверка готовности сервиса.
+        """
         if not self._initialized or self.recommender is None or self.ctx is None:
             raise RuntimeError("Сервис не инициализирован.")
 
     def find_query_id(self, query: str) -> Optional[str]:
+        """
+        Поиск товара по запросу.
+        """
         self._require_ready()
+
         return self.recommender.find_query_id(query)
+
+    def _get_retrieval_scores_for_query(
+        self,
+        product_id: str,
+    ) -> Dict[int, float]:
+        """
+        Retrieval scores для конкретного запроса.
+        """
+        if self.recommender is None:
+            return {}
+
+        scores_by_query = getattr(
+            self.recommender,
+            "retrieval_scores_by_query",
+            {},
+        )
+
+        return scores_by_query.get(str(product_id), {}) or {}
+
+    def _deduplicate_results(
+        self,
+        results: List[Dict[str, Any]],
+        enabled: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """
+        Оставляет по одному товару на логическую группу.
+        """
+        if not enabled:
+            return results
+
+        if self.feature_df is None:
+            return results
+
+        if "duplicate_group_id" not in self.feature_df.columns:
+            return results
+
+        seen_groups = set()
+        deduped: List[Dict[str, Any]] = []
+
+        for item in results:
+            product_id = str(item.get("id", ""))
+            group_id = self.group_map.get(product_id, product_id)
+
+            if group_id in seen_groups:
+                continue
+
+            seen_groups.add(group_id)
+            deduped.append(item)
+
+        return deduped
 
     def _enrich_component_details(
         self,
         scoring: Dict[str, Any],
     ) -> Optional[Dict[str, Any]]:
+        """
+        Обогащает component_details названиями и причинами.
+        """
         details = scoring.get("component_details")
 
         if not details:
@@ -403,6 +520,7 @@ class AnalogSelectionService:
                 reason = "Поле не участвует в scoring"
             else:
                 score_value = component.get("component_score")
+
                 if score_value is not None and score_value < 1.0:
                     reason = "Есть отклонение по признаку"
 
@@ -431,7 +549,9 @@ class AnalogSelectionService:
         retrieval_score: float = 0.0,
         include_details: bool = True,
     ) -> Dict[str, Any]:
-
+        """
+        Элемент ответа API.
+        """
         item = {
             "id": str(candidate_row["id"]),
             "code": candidate_row.get("code"),
@@ -467,7 +587,14 @@ class AnalogSelectionService:
 
         return item
 
-    def _text_similarity(self, product_id: str, candidate_pos: int) -> float:
+    def _text_similarity(
+        self,
+        product_id: str,
+        candidate_pos: int,
+    ) -> float:
+        """
+        Текстовая близость query-candidate.
+        """
         if self.text_sim_matrix is None:
             return 0.0
 
@@ -478,6 +605,25 @@ class AnalogSelectionService:
             self.text_sim_matrix[self.id_to_pos[product_id], int(candidate_pos)]
         )
 
+    def _score_pair(
+        self,
+        query_row: pd.Series,
+        candidate_row: pd.Series,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Бизнес-скор пары.
+        """
+        from src.scoring import business_pair_score
+
+        if self.ctx is None:
+            return None
+
+        return business_pair_score(
+            query_row=query_row,
+            candidate_row=candidate_row,
+            ctx=self.ctx,
+        )
+
     def get_analogs_by_id_with_pool(
         self,
         product_id: str,
@@ -485,8 +631,11 @@ class AnalogSelectionService:
         min_score: float = 0.0,
         include_details: bool = True,
         max_candidates: Optional[int] = None,
+        deduplicate: bool = True,
     ) -> Dict[str, Any]:
-
+        """
+        Подбор аналогов по ID.
+        """
         self._require_ready()
 
         product_id = str(product_id).strip()
@@ -511,6 +660,7 @@ class AnalogSelectionService:
             max_candidates = self.config.CANDIDATES_PER_QUERY_MAX
 
         query_row = self.recommender.df_indexed.loc[product_id]
+
         if isinstance(query_row, pd.DataFrame):
             query_row = query_row.iloc[0]
 
@@ -519,7 +669,7 @@ class AnalogSelectionService:
             max_candidates=int(max_candidates),
         )
 
-        retrieval_scores = getattr(self.recommender, "_last_retrieval_scores", {}) or {}
+        retrieval_scores = self._get_retrieval_scores_for_query(product_id)
 
         results: List[Dict[str, Any]] = []
         hard_fail_count = 0
@@ -527,7 +677,6 @@ class AnalogSelectionService:
 
         for cpos in candidate_positions:
             cpos = int(cpos)
-
             candidate_row = self.recommender.df.iloc[cpos]
 
             scoring = self._score_pair(query_row, candidate_row)
@@ -545,7 +694,6 @@ class AnalogSelectionService:
             retrieval_score = float(retrieval_scores.get(cpos, 0.0))
             score = float(scoring.get("score", 0.0))
 
-            # Счётчики ведём до фильтрации, чтобы метрики не искажались
             if scoring.get("hard_fail"):
                 hard_fail_count += 1
                 continue
@@ -564,6 +712,8 @@ class AnalogSelectionService:
                 )
             )
 
+        results = self._deduplicate_results(results, enabled=deduplicate)
+
         results.sort(
             key=lambda x: (
                 float(x.get("score", 0.0)),
@@ -581,7 +731,9 @@ class AnalogSelectionService:
             "query_name": query_row.get("name"),
             "results": results,
             "total_candidates_generated": len(candidate_positions),
-            "total_candidates_validated": len(results) + hard_fail_count + below_min_score_count,
+            "total_candidates_validated": len(results)
+            + hard_fail_count
+            + below_min_score_count,
             "total_candidates_passed": len(results),
             "total_candidates_hard_fail": hard_fail_count,
             "total_candidates_below_min_score": below_min_score_count,
@@ -595,14 +747,18 @@ class AnalogSelectionService:
         min_score: float = 0.0,
         include_details: bool = True,
         max_candidates: Optional[int] = None,
+        deduplicate: bool = True,
     ) -> Dict[str, Any]:
-
+        """
+        Совместимый метод подбора по ID.
+        """
         return self.get_analogs_by_id_with_pool(
             product_id=product_id,
             k=k,
             min_score=min_score,
             include_details=include_details,
             max_candidates=max_candidates,
+            deduplicate=deduplicate,
         )
 
     def get_analogs_by_query(
@@ -612,7 +768,11 @@ class AnalogSelectionService:
         min_score: float = 0.0,
         include_details: bool = True,
         max_candidates: Optional[int] = None,
+        deduplicate: bool = True,
     ) -> Dict[str, Any]:
+        """
+        Подбор аналогов по строковому запросу.
+        """
         self._require_ready()
 
         query_id = self.find_query_id(query)
@@ -637,21 +797,13 @@ class AnalogSelectionService:
             min_score=min_score,
             include_details=include_details,
             max_candidates=max_candidates,
-        )
-
-    def _score_pair(self, query_row: pd.Series, candidate_row: pd.Series) -> Optional[Dict[str, Any]]:
-        from src.scoring import business_pair_score
-
-        if self.ctx is None:
-            return None
-
-        return business_pair_score(
-            query_row=query_row,
-            candidate_row=candidate_row,
-            ctx=self.ctx,
+            deduplicate=deduplicate,
         )
 
     def _valid_coverage(self) -> Dict[str, float]:
+        """
+        Покрытие признаками.
+        """
         if self.feature_df is None or self.ctx is None:
             return {}
 
@@ -660,12 +812,16 @@ class AnalogSelectionService:
         def is_valid(value: Any) -> bool:
             if value is None:
                 return False
+
             if isinstance(value, bool):
                 return True
+
             if isinstance(value, float) and math.isnan(value):
                 return False
+
             if isinstance(value, str) and not value.strip():
                 return False
+
             return True
 
         for spec in self.ctx.specs:
@@ -682,6 +838,9 @@ class AnalogSelectionService:
         return coverage
 
     def _analogs_diagnostics(self) -> Dict[str, Any]:
+        """
+        Диагностика поля Analogs.
+        """
         if self.feature_df is None:
             return {}
 
@@ -693,7 +852,11 @@ class AnalogSelectionService:
         def has_valid_analog(value: Any) -> bool:
             if not isinstance(value, list):
                 return False
-            return any(str(item).strip() in valid_ids for item in value)
+
+            return any(
+                str(item).strip() in valid_ids
+                for item in value
+            )
 
         products_with_any_analogs = int(
             self.feature_df["analogs"].map(has_any_analogs).sum()
@@ -723,6 +886,9 @@ class AnalogSelectionService:
         }
 
     def get_stats(self) -> Dict[str, Any]:
+        """
+        Статистика сервиса.
+        """
         if not self._initialized or self.feature_df is None:
             return {
                 "initialized": False,
@@ -750,13 +916,11 @@ class AnalogSelectionService:
             "catalog_size": self.catalog_size,
             "selected_mode": self.selected_mode,
             "mode_reason": self.mode_reason,
-
             "final_policy_name": self.final_policy_name,
             "policy_source": self.tolerances_source,
             "config_source": self.config_source,
             "manifest_fingerprint": manifest.get("fingerprint"),
             "holdout_fingerprint": manifest.get("split_fingerprint"),
-
             "business_weights": self.get_business_weights(),
             "retrieval_weights": self.get_retrieval_weights(),
             "tolerances_percent": self.get_tolerances(),
