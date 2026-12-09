@@ -56,3 +56,33 @@ def test_service_and_recommender_give_same_ranking(
     )
 
     assert [x["id"] for x in via_service["results"]] == [x["id"] for x in via_recommender]
+
+def test_service_does_not_mutate_global_config(tiny_manifest_path, tiny_catalog_path):
+    from src.config import CONFIG as GLOBAL_CONFIG
+    from src.pipeline import build_service
+
+    before = dict(
+        text_weight=GLOBAL_CONFIG.RETRIEVAL_TEXT_WEIGHT,
+        tolerances={
+            spec["Field"]: spec.get("TolerancePercent")
+            for spec in GLOBAL_CONFIG.BUSINESS_CHARACTERISTICS
+        },
+    )
+
+    service = build_service(
+        manifest_path=tiny_manifest_path,
+        data_path=tiny_catalog_path,
+        strict=True,
+        enable_source_quality_validation=False,
+    )
+
+    after = dict(
+        text_weight=GLOBAL_CONFIG.RETRIEVAL_TEXT_WEIGHT,
+        tolerances={
+            spec["Field"]: spec.get("TolerancePercent")
+            for spec in GLOBAL_CONFIG.BUSINESS_CHARACTERISTICS
+        },
+    )
+
+    assert before == after
+    assert service.config is not GLOBAL_CONFIG

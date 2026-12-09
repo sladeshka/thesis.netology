@@ -93,3 +93,18 @@ def test_deduplicate_flag_accepted(api_client):
     response = api_client.post("/predict_by_id", json=payload)
 
     assert response.status_code == 200
+
+def test_business_parameters_endpoint(api_client):
+    response = api_client.get("/business-parameters")
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert body["final_policy_name"] == "test_policy"
+    assert body["applied_tolerances_percent"], "Допуски не применились"
+
+    for spec in body["business_characteristics"]:
+        assert spec["tolerance_applies"] == (spec["kind"] not in {
+            "bool", "category_exact", "category_soft", "energy_class",
+        })

@@ -1,0 +1,16 @@
+{
+  "scope": "target_category",
+  "scope_label": "Целевая категория (сплит-системы и кондиционеры)",
+  "n_cards": 7628,
+  "n_groups": 6763,
+  "n_singleton_groups": 5905,
+  "n_duplicated_groups": 858,
+  "n_duplicated_cards": 1723,
+  "max_group_size": 3,
+  "dup_share": 0.11339800734137388,
+  "group_size_distribution": {
+    "1": 5905,
+    "2": 851,
+    "3": 7
+  }
+}

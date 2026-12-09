@@ -2,88 +2,87 @@
 
 Данный проект был разработан в рамках дипломной работы по специальности «Data Scientist».
 
-Гибридная рекомендательная система для подбора аналогов климатического оборудования.
+Гибридная рекомендательная система для интернет-магазина климатической техники:
+текстовый retrieval по названиям + параметрический скоринг по техническим
+характеристикам + слой бизнес-допусков.
 
 ## Быстрый старт
 
 Создайте виртуальное окружение и активируйте его:
 
-    python -m venv .venv
-    source .venv/bin/activate
+```bash
+python -m venv .venv
+source .venv/bin/activate
 
-Для Windows:
+pip install -r requirements.txt
+pip install -e .[dev]
+```
 
-    .venv\Scripts\activate
+## Воспроизведение пайплайна
 
-Установите зависимости из `requirements.txt`:
+Ноутбуки выполняются строго по порядку. Каждый следующий читает артефакты
+предыдущего и падает с понятным сообщением, если их нет.
 
-    pip install -r requirements.txt
+```bash
+jupyter lab notebooks/
+```
 
-Установите пакет в editable режиме с dev и nlp extras:
+| № | Ноутбук | Что делает | Ключевой артефакт |
+|---|---|---|---|
+| 01 | `01_eda` | качество характеристик, корреляции, дубли | `metrics/raw_quality_table.json` |
+| 02 | `02_data_cleaning` | нормализация, before/after, канонизация | `artifacts/data/core_products.parquet` |
+| 03 | `03_feature_engineering` | признаки, TF-IDF, группы дублей | `features/feature_matrix.parquet` |
+| 04 | `04_split_and_baseline` | целевой набор, сплиты, бейзлайны, веса | `splits/query_split_v1.json` |
+| 05 | `05_calibration_and_policy_selection` | калибровка допусков, политика, манифест | `models/final_pipeline_manifest.json` |
+| 06 | `06_final_holdout` | метрики боевого сервиса на holdout | `metrics/final_holdout_report.json` |
+| 07 | `07_robustness_and_expert_sample` | возмущения, экспертная выборка | `metrics/robustness_retrieval_impact.csv` |
+| 08 | `08_report_build` | проверка артефактов, рендер ПЗДП | `reports/Пояснительная записка.docx` |
 
-    pip install -e .[dev,nlp]
+**Разделение выборок** (fingerprint `dd20d6d821635358`):
 
-При необходимости создайте файл `.env` в корне проекта и укажите настройки API:
+| Сплит | Запросы | Пары | Использование |
+|---|---:|---:|---|
+| calibration | 1 204 | 9 605 | калибровка допусков |
+| selection | 401 | 3 145 | выбор политики и весов retrieval |
+| holdout | 401 | 3 218 | только финальный отчёт |
 
-    HOST=0.0.0.0
-    PORT=8000
-    DEBUG=false
-    DATA_PATH=./data/raw/catalog_products.json
+Ноутбук 06 сверяет fingerprint сплита и манифеста против `analysis_plan.json`
+и падает при расхождении. Это гарантия, что holdout не участвовал в выборе
+параметров.
 
-Если `DATA_PATH` не указан или файл не найден, API использует встроенный демо-каталог.
+Каждый ноутбук проверяй через **Restart & Run All** — это исключает скрытые
+зависимости между ячейками.
 
-Запустите API из каталога `ventilation_recommender`:
+## Запуск API
 
-    uvicorn src.api:app --host 0.0.0.0 --port 8000
+API стартует только из собранного манифеста. Без него сервис поднимается на
+допусках из `CONFIG`, и метрики из отчёта перестают относиться к тому, что
+реально работает.
 
-После запуска доступны эндпоинты:
+```bash
+# из корня проекта
+uvicorn src.api:app --host 0.0.0.0 --port 8000
+```
 
-- `GET /health` — проверка готовности системы.
-- `POST /predict` — поиск аналогов по названию товара.
-- `POST /predict_by_id` — поиск аналогов по ID товара.
-- `GET /stats` — статистика каталога и весов модели.
-- `GET /stats/dashboard` — JSON-данные для BI-дашборда: KPI, графики и таблицы.
-- `GET /stats/charts` — только JSON-данные графиков для BI.
-- `GET /dashboard` — готовый HTML-дашборд со статистикой и графиками.
-- `GET /categories` — список категорий.
-- `GET /docs` — интерактивная документация FastAPI.
+### Эндпоинты
 
-## BI-дашборд
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/health` | готовность, размер каталога, активная политика |
+| POST | `/predict` | подбор по ID, артикулу или названию |
+| POST | `/predict_by_id` | подбор по ID товара |
+| GET | `/stats` | веса, допуски, покрытие, качество источника |
+| GET | `/business-parameters` | спецификации бизнес-признаков |
+| GET | `/source-quality` | метрики качества поля `Analogs` |
+| GET | `/stats/dashboard` | полный payload для BI |
+| GET | `/stats/charts` | только данные графиков |
+| GET | `/dashboard` | HTML-дашборд в браузере |
+| GET | `/categories` | категории каталога с числом товаров |
+| GET | `/docs` | Swagger |
 
-После запуска API откройте в браузере:
+## Тесты
 
-    http://localhost:8000/dashboard
-
-Дашборд показывает:
-
-- размер каталога;
-- текущий режим работы модели;
-- выбранную политику допусков;
-- pass rate источника `Analogs`;
-- проверяемость пар `Analogs`;
-- средние score и confidence;
-- веса бизнес-признаков;
-- покрытие валидными значениями;
-- метрики качества источника аналогов;
-- диагностику ссылок на аналоги.
-
-Для интеграции с внешними BI-системами используйте:
-
-- `GET /stats/dashboard` — полный payload дашборда;
-- `GET /stats/charts` — структурированные данные графиков.
-
-Пример запроса к `/predict`:
-
-    curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" -d "{\"query\":\"Daichi Bravo KSGB35\",\"top_k\":5,\"min_score\":0.3}"
-
-Пример запроса к `/predict_by_id`:
-
-    curl -X POST http://localhost:8000/predict_by_id -H "Content-Type: application/json" -d "{\"product_id\":\"prod_0001\",\"top_k\":5,\"min_score\":0.3}"
-
-Пример запроса к `/stats/dashboard`:
-
-    curl http://localhost:8000/stats/dashboard
-
-Запустите тесты:
-
-    pytest
+```bash
+pytest              # весь набор
+pytest -v tests/test_scoring.py
+```

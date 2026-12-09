@@ -1,7 +1,9 @@
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Set, Tuple
+from __future__ import annotations
+
 import math
 import re
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 import pandas as pd
@@ -18,18 +20,6 @@ from src.normalization import (
     parse_bool_synonyms,
 )
 
-
-@dataclass
-class BusinessContext:
-    specs: List[Dict[str, Any]]
-    weights: Dict[str, float]
-    field_to_name: Dict[str, str]
-    field_to_kind: Dict[str, str]
-    field_to_tolerance: Dict[str, Optional[float]]
-    field_to_importance: Dict[str, int]
-    weights_df: pd.DataFrame
-
-
 EPS = 1e-8
 WEIGHT_EPS = 1e-12
 CRITICAL_IMPORTANCE = 3
@@ -38,6 +28,13 @@ CORE_TECHNICAL_FIELDS: Set[str] = {
     "cooling_power_kw",
     "area_m2",
     "heating_power_kw",
+}
+
+NON_TOLERANCE_KINDS: Set[str] = {
+    "bool",
+    "category_exact",
+    "category_soft",
+    "energy_class",
 }
 
 ENERGY_CLASS_SCORE_MAP: Dict[str, float] = {
@@ -54,10 +51,21 @@ ENERGY_CLASS_SCORE_MAP: Dict[str, float] = {
 }
 
 
+@dataclass
+class BusinessContext:
+    """Бизнес-модель: спецификации, веса и типы сравнения по признакам."""
+
+    specs: List[Dict[str, Any]]
+    weights: Dict[str, float]
+    field_to_name: Dict[str, str]
+    field_to_kind: Dict[str, str]
+    field_to_tolerance: Dict[str, Optional[float]]
+    field_to_importance: Dict[str, int]
+    weights_df: pd.DataFrame
+
+
 def parse_tolerance(raw: Any) -> Optional[float]:
-    """
-    Разбирает tolerance из строки, числа или $numberDecimal.
-    """
+    """Разбирает tolerance из строки, числа или $numberDecimal."""
     if raw is None:
         return None
 
@@ -73,19 +81,23 @@ def parse_tolerance(raw: Any) -> Optional[float]:
 
 
 def build_business_context(config: AnalogConfig) -> BusinessContext:
-    """
-    Строит бизнес-контекст из конфигурации.
-    """
+    """Строит бизнес-контекст из конфигурации."""
     specs: List[Dict[str, Any]] = []
 
     for spec in config.BUSINESS_CHARACTERISTICS:
+        kind = spec["Kind"]
+
         specs.append(
             {
                 "Name": spec["Name"],
                 "Field": spec["Field"],
-                "Kind": spec["Kind"],
+                "Kind": kind,
                 "Importance": int(spec["Importance"]),
-                "TolerancePercent": parse_tolerance(spec.get("TolerancePercent")),
+                "TolerancePercent": (
+                    None
+                    if kind in NON_TOLERANCE_KINDS
+                    else parse_tolerance(spec.get("TolerancePercent"))
+                ),
                 "Unit": spec.get("Unit", ""),
                 "ImportanceLabel": {
                     0: "NoMatter",
@@ -93,6 +105,7 @@ def build_business_context(config: AnalogConfig) -> BusinessContext:
                     2: "Important",
                     3: "Critical",
                 }[int(spec["Importance"])],
+                "ToleranceApplies": kind not in NON_TOLERANCE_KINDS,
             }
         )
 
@@ -108,6 +121,7 @@ def build_business_context(config: AnalogConfig) -> BusinessContext:
     }
 
     total_weight = sum(raw_weights.values())
+
     weights = {
         field: float(weight / total_weight)
         for field, weight in raw_weights.items()
@@ -131,10 +145,11 @@ def build_business_context(config: AnalogConfig) -> BusinessContext:
 
 
 def is_valid_number(value: Any) -> bool:
-    """
-    Проверяет, что значение можно интерпретировать как число.
-    """
+    """Проверяет, что значение можно интерпретировать как число."""
     if value is None:
+        return False
+
+    if isinstance(value, bool):
         return False
 
     try:
@@ -145,9 +160,7 @@ def is_valid_number(value: Any) -> bool:
 
 
 def absolute_difference(a: Optional[float], b: Optional[float]) -> Optional[float]:
-    """
-    Абсолютная разница между двумя значениями.
-    """
+    """Абсолютная разница между двумя значениями."""
     if not is_valid_number(a) or not is_valid_number(b):
         return None
 
@@ -158,7 +171,6 @@ def compare_numeric_relative(
     query_value: Any,
     candidate_value: Any,
     tolerance_percent: Optional[float],
-    importance: int = 0,
 ) -> Tuple[float, bool]:
     """
     Сравнение относительного числового признака.
@@ -197,7 +209,7 @@ def compare_temp_relative(
     tolerance_percent: Optional[float],
 ) -> Tuple[float, bool]:
     """
-    Сравнение температуры.
+    Сравнение рабочей температуры.
     """
     if not is_valid_number(query_value) or not is_valid_number(candidate_value):
         return 0.5, False
@@ -227,9 +239,7 @@ def compare_bool(
     candidate_value: Any,
     importance: int,
 ) -> Tuple[float, bool]:
-    """
-    Сравнение булева признака.
-    """
+    """Сравнение булева признака."""
     q_valid = is_bool_field_present(query_value)
     c_valid = is_bool_field_present(candidate_value)
 
@@ -255,9 +265,7 @@ def compare_category_exact(
     candidate_value: Any,
     importance: int,
 ) -> Tuple[float, bool]:
-    """
-    Точное сравнение категории.
-    """
+    """Точное сравнение категориального признака."""
     q_valid = not is_nullish_value(query_value)
     c_valid = not is_nullish_value(candidate_value)
 
@@ -280,9 +288,7 @@ def compare_category_soft(
     candidate_value: Any,
     importance: int,
 ) -> Tuple[float, bool]:
-    """
-    Мягкое сравнение категории.
-    """
+    """Мягкое сравнение категориального признака."""
     q_valid = not is_nullish_value(query_value)
     c_valid = not is_nullish_value(candidate_value)
 
@@ -299,9 +305,7 @@ def compare_category_soft(
 
 
 def normalize_energy_class_safe(value: Any) -> Optional[str]:
-    """
-    Безопасная нормализация класса энергоэффективности.
-    """
+    """Безопасная нормализация класса энергоэффективности."""
     if value is None:
         return None
 
@@ -334,9 +338,7 @@ def normalize_energy_class_safe(value: Any) -> Optional[str]:
 
 
 def energy_class_to_score(value: Any) -> Optional[float]:
-    """
-    Числовая оценка класса энергоэффективности.
-    """
+    """Числовая оценка класса энергоэффективности."""
     canonical = normalize_energy_class_safe(value)
 
     if canonical is None:
@@ -359,9 +361,7 @@ def compare_energy_class(
     query_value: Any,
     candidate_value: Any,
 ) -> Tuple[float, bool]:
-    """
-    Сравнение класса энергоэффективности.
-    """
+    """Сравнение класса энергоэффективности."""
     q_score = energy_class_to_score(query_value)
     c_score = energy_class_to_score(candidate_value)
 
@@ -382,9 +382,7 @@ def is_present_for_field(
     query_value: Any,
     candidate_value: Any,
 ) -> bool:
-    """
-    Проверяет, что признак можно сравнить у двух товаров.
-    """
+    """Проверяет, что признак можно сравнить у двух товаров."""
     if kind == "bool":
         return is_bool_field_present(query_value) and is_bool_field_present(candidate_value)
 
@@ -449,10 +447,13 @@ def business_pair_score(
                     qv,
                     cv,
                     tolerance,
-                    importance,
                 )
             elif kind == "temp_relative":
-                component_score, fail = compare_temp_relative(qv, cv, tolerance)
+                component_score, fail = compare_temp_relative(
+                    qv,
+                    cv,
+                    tolerance,
+                )
             elif kind == "bool":
                 component_score, fail = compare_bool(qv, cv, importance)
             elif kind == "category_exact":
@@ -489,6 +490,8 @@ def business_pair_score(
             "hard_fail": bool(fail),
             "skipped": False,
             "missing": bool(missing),
+            "importance": int(importance),
+            "kind": kind,
         }
 
     if total_weight <= WEIGHT_EPS:
@@ -549,14 +552,73 @@ def business_pair_score(
     }
 
 
+def build_human_readable_reasons(
+    scoring: Dict[str, Any],
+    ctx: BusinessContext,
+    max_items: int = 8,
+) -> List[str]:
+    """
+    Человекочитаемое объяснение оценки пары.
+    """
+    details = scoring.get("component_details") or {}
+    reasons: List[str] = []
+
+    if scoring.get("status") == "no_business_features":
+        return ["Нет ни одного признака с ненулевым весом — сравнение невозможно"]
+
+    if scoring.get("status") == "no_valid_feature_data":
+        return ["Нет ни одного признака, который можно сравнить у обеих позиций"]
+
+    if scoring.get("hard_fail"):
+        fields = scoring.get("hard_fail_fields", [])
+
+        names = [
+            ctx.field_to_name.get(field, field)
+            for field in fields
+        ]
+
+        reasons.append(
+            "Критическое несоответствие: " + ", ".join(names)
+        )
+
+    for field_name, component in details.items():
+        if component.get("skipped") or component.get("missing"):
+            continue
+
+        if component.get("hard_fail"):
+            continue
+
+        score_value = component.get("component_score")
+
+        if score_value is None:
+            continue
+
+        if float(score_value) >= 1.0:
+            continue
+
+        display_name = ctx.field_to_name.get(field_name, field_name)
+
+        reasons.append(
+            f"Отклонение: {display_name} "
+            f"(оценка {float(score_value):.2f}, важность {component.get('importance', '-')})"
+        )
+
+    confidence = scoring.get("confidence")
+
+    if confidence is not None and float(confidence) < 0.6:
+        reasons.append(
+            f"Низкая полнота сравнения: confidence {float(confidence):.2f}"
+        )
+
+    return reasons[:max_items]
+
+
 def pair_score_by_business_rules(
     query_row: pd.Series,
     candidate_row: pd.Series,
     ctx: BusinessContext,
 ) -> float:
-    """
-    Точечный бизнес-score пары.
-    """
+    """Точечный бизнес-score пары."""
     scoring = business_pair_score(
         query_row=query_row,
         candidate_row=candidate_row,
@@ -571,9 +633,7 @@ def compute_pair_validity(
     candidate_row: pd.Series,
     ctx: BusinessContext,
 ) -> Dict[str, Any]:
-    """
-    Проверяет, можно ли сравнивать пару по техническим признакам.
-    """
+    """Проверяет, можно ли сравнивать пару по техническим признакам."""
     valid_fields: List[str] = []
     missing_fields: List[str] = []
     core_valid_fields: List[str] = []
@@ -645,24 +705,8 @@ def compute_pair_validity(
     }
 
 
-def df_ids_with_analogs(df: pd.DataFrame) -> Set[str]:
-    """
-    Id товаров, у которых есть непустой Analogs.
-    """
-    return set(
-        df.loc[
-            df["analogs"].map(lambda x: len(x) if isinstance(x, list) else 0 > 0),
-            "id",
-        ]
-        .astype(str)
-        .tolist()
-    )
-
-
 def df_analog_targets(df: pd.DataFrame) -> Set[str]:
-    """
-    Все id-цели из Analogs.
-    """
+    """Все id-цели из Analogs."""
     targets = set()
 
     for analog_list in df["analogs"]:
@@ -677,9 +721,7 @@ def df_analog_targets(df: pd.DataFrame) -> Set[str]:
 
 
 def build_analog_ground_truth(df: pd.DataFrame) -> Dict[str, Set[str]]:
-    """
-    Полный ground truth из поля Analogs.
-    """
+    """Полный ground truth из поля Analogs."""
     valid_ids = set(df["id"].astype(str).tolist())
     ground_truth: Dict[str, Set[str]] = {}
 
@@ -715,9 +757,7 @@ def validate_analogs_with_business_rules(
     threshold: float = 0.60,
     min_confidence: float = 0.50,
 ) -> Dict[str, Any]:
-    """
-    Валидация Analogs бизнес-правилами.
-    """
+    """Валидация Analogs бизнес-правилами."""
     df_indexed = df.set_index("id", drop=False)
 
     total_checked = 0
@@ -809,9 +849,7 @@ def build_evaluable_ground_truth(
     ground_truth: Dict[str, Set[str]],
     ctx: BusinessContext,
 ) -> Dict[str, Any]:
-    """
-    Технически проверяемое подмножество Analogs.
-    """
+    """Технически проверяемое подмножество Analogs."""
     df_indexed = df.set_index("id", drop=False)
     evaluable_ground_truth: Dict[str, Set[str]] = {}
 
@@ -898,9 +936,7 @@ def sample_ground_truth(
     n_queries: int = 300,
     random_state: int = 42,
 ) -> Dict[str, Set[str]]:
-    """
-    Случайная выборка запросов из ground truth.
-    """
+    """Случайная выборка запросов из ground truth."""
     rng = np.random.default_rng(random_state)
     ids = sorted(list(ground_truth.keys()))
 
@@ -922,9 +958,7 @@ def sample_random_negative_pairs(
     negatives_per_query: int = 3,
     random_state: int = 42,
 ) -> pd.DataFrame:
-    """
-    Случайные негативные пары.
-    """
+    """Случайные негативные пары."""
     rng = np.random.default_rng(random_state)
     all_ids = df["id"].astype(str).tolist()
     id_set = set(all_ids)
@@ -964,9 +998,7 @@ def sample_random_negative_pairs(
 
 
 def make_positive_pairs(ground_truth: Dict[str, Set[str]]) -> pd.DataFrame:
-    """
-    Положительные пары из ground truth.
-    """
+    """Положительные пары из ground truth."""
     rows = []
 
     for query_id, true_ids in ground_truth.items():
@@ -989,9 +1021,7 @@ def evaluate_business_score_auc(
     max_pairs: Optional[int] = 30000,
     random_state: int = 42,
 ) -> Dict[str, Any]:
-    """
-    AUROC бизнес-скоринга на positive/negative парах.
-    """
+    """AUROC бизнес-скоринга на positive/negative парах."""
     df_indexed = df.set_index("id", drop=False)
     pair_df = pair_df.copy()
     pair_df["query_id"] = pair_df["query_id"].astype(str)
@@ -1086,9 +1116,7 @@ def compute_analogs_source_quality(
     ctx: BusinessContext,
     threshold: float = 0.60,
 ) -> Dict[str, Any]:
-    """
-    Метрики качества источника Analogs.
-    """
+    """Метрики качества источника Analogs."""
     evaluable_source = build_evaluable_ground_truth(df, ground_truth, ctx)
     evaluable_ground_truth = evaluable_source["evaluable_ground_truth"]
     evaluable_stats = evaluable_source["stats"]
@@ -1134,6 +1162,8 @@ def compute_analogs_source_quality(
         ),
         "failed_score_evaluable": int(evaluable_pairs_validation["failed_score"]),
         "failed_hard_fail_evaluable": int(evaluable_pairs_validation["failed_hard_fail"]),
+        "mean_score_all": float(all_pairs_validation["mean_score"]),
+        "mean_confidence_all": float(all_pairs_validation["mean_confidence"]),
         "mean_score_evaluable": float(evaluable_pairs_validation["mean_score"]),
         "mean_confidence_evaluable": float(evaluable_pairs_validation["mean_confidence"]),
     }
@@ -1169,17 +1199,24 @@ def choose_analogs_validation_mode(source_quality: Dict[str, Any]) -> Dict[str, 
 
     if use_true_analogs_validation:
         selected_mode = "A_true_analogs_validation"
-        reason = "Analogs можно использовать как полноценный эталон для диагностики и слабой разметки."
+        reason = (
+            "Analogs достаточно проверяем и согласован с бизнес-логикой — "
+            "можно использовать как полноценный эталон."
+        )
     elif use_weak_analogs_source:
         selected_mode = "B_business_heuristics_with_weak_evaluable_source"
         reason = (
-            "Полный Analogs нельзя использовать как чистый эталон из-за низкой проверяемости, "
-            "но среди технических пар качество высокое. "
-            "Можно использовать проверяемую часть как слабую разметку и независимые негативы."
+            "Полный Analogs нельзя использовать как чистый эталон из-за низкой "
+            "проверяемости, но среди технических пар качество высокое. "
+            "Проверяемая часть используется как positive-сигнал, а не как эталон."
         )
     else:
         selected_mode = "B_business_heuristics"
-        reason = "Analogs слишком шумный или слишком непроверяемый, используется бизнес-скоринг."
+        reason = (
+            "Проверяемая доля и/или согласованность слишком низкие: "
+            "Analogs используется только как positive-сигнал при калибровке допусков "
+            "и не признаётся эталоном качества для метрик ранжирования."
+        )
 
     return {
         "USE_TRUE_ANALOGS_VALIDATION": bool(use_true_analogs_validation),

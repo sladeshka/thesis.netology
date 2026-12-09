@@ -341,7 +341,7 @@ def evaluate_service_ranking_group_aware(
         k=max_k,
         min_score=min_score,
         max_candidates=max_candidates,
-        deduplicate=True,
+        deduplicate=False,
     )
 
     return build_group_aware_rankings_from_ids(
@@ -350,6 +350,7 @@ def evaluate_service_ranking_group_aware(
         group_map=group_map,
         k_list=k_list,
     )
+
 
 
 def evaluate_service_candidate_coverage(
@@ -498,7 +499,7 @@ def evaluate_service_business_validation(
             hard_fail_candidates / max(total_candidates, 1)
         ),
         "average_candidate_score": float(np.mean(score_values)) if score_values else 0.0,
-        "top1_pass_rate": float(top1_pass / max(top1_total, 1)),
+        "top1_by_score_pass_rate": float(top1_pass / max(top1_total, 1)),
     }
 
 

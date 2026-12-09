@@ -49,9 +49,7 @@ def test_perturbation_is_reproducible():
 
 def test_baseline_returns_copy_unchanged():
     df = pd.DataFrame({"id": ["a"], "area_m2": [20.0]})
-
     out = make_perturbed_df(df, mode="baseline")
-
     pd.testing.assert_frame_equal(out, df)
 
 
@@ -66,3 +64,17 @@ def test_missing_noise_actually_drops_values():
     out = make_perturbed_df(df, mode="missing_noise", intensity=0.5, random_state=1)
 
     assert int(out["area_m2"].isna().sum()) == 50
+
+def test_outliers_intensity_matches_share_of_mutated_rows():
+    df = pd.DataFrame(
+        {
+            "id": [f"x{i}" for i in range(1000)],
+            "cooling_power_kw": np.full(1000, 3.0),
+        }
+    )
+
+    out = make_perturbed_df(df, mode="outliers", intensity=0.20, random_state=1)
+    changed = int((out["cooling_power_kw"] != df["cooling_power_kw"]).sum())
+    touched = changed + int(out["cooling_power_kw"].isna().sum())
+
+    assert abs(touched - 200) <= 20

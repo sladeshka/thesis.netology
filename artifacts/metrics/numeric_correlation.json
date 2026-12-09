@@ -1,0 +1,101 @@
+{
+  "n_rows_used": 5182,
+  "share_of_catalog": 0.5835,
+  "method": "spearman",
+  "matrix": {
+    "area_m2": {
+      "area_m2": 1.0,
+      "cooling_power_kw": 0.9557,
+      "heating_power_kw": 0.9286,
+      "noise_indoor_db": 0.526,
+      "min_operating_temp_c": -0.025
+    },
+    "cooling_power_kw": {
+      "area_m2": 0.9557,
+      "cooling_power_kw": 1.0,
+      "heating_power_kw": 0.9646,
+      "noise_indoor_db": 0.4963,
+      "min_operating_temp_c": -0.0474
+    },
+    "heating_power_kw": {
+      "area_m2": 0.9286,
+      "cooling_power_kw": 0.9646,
+      "heating_power_kw": 1.0,
+      "noise_indoor_db": 0.4452,
+      "min_operating_temp_c": -0.1025
+    },
+    "noise_indoor_db": {
+      "area_m2": 0.526,
+      "cooling_power_kw": 0.4963,
+      "heating_power_kw": 0.4452,
+      "noise_indoor_db": 1.0,
+      "min_operating_temp_c": 0.3103
+    },
+    "min_operating_temp_c": {
+      "area_m2": -0.025,
+      "cooling_power_kw": -0.0474,
+      "heating_power_kw": -0.1025,
+      "noise_indoor_db": 0.3103,
+      "min_operating_temp_c": 1.0
+    }
+  },
+  "matrix_pairwise": {
+    "area_m2": {
+      "area_m2": 1.0,
+      "cooling_power_kw": 0.9558,
+      "heating_power_kw": 0.9282,
+      "noise_indoor_db": 0.5266,
+      "min_operating_temp_c": -0.0253
+    },
+    "cooling_power_kw": {
+      "area_m2": 0.9558,
+      "cooling_power_kw": 1.0,
+      "heating_power_kw": 0.9643,
+      "noise_indoor_db": 0.4964,
+      "min_operating_temp_c": -0.0482
+    },
+    "heating_power_kw": {
+      "area_m2": 0.9282,
+      "cooling_power_kw": 0.9643,
+      "heating_power_kw": 1.0,
+      "noise_indoor_db": 0.4438,
+      "min_operating_temp_c": -0.1043
+    },
+    "noise_indoor_db": {
+      "area_m2": 0.5266,
+      "cooling_power_kw": 0.4964,
+      "heating_power_kw": 0.4438,
+      "noise_indoor_db": 1.0,
+      "min_operating_temp_c": 0.3122
+    },
+    "min_operating_temp_c": {
+      "area_m2": -0.0253,
+      "cooling_power_kw": -0.0482,
+      "heating_power_kw": -0.1043,
+      "noise_indoor_db": 0.3122,
+      "min_operating_temp_c": 1.0
+    }
+  },
+  "findings": [
+    {
+      "pair": "cooling_power_kw ~ area_m2",
+      "spearman_rho": 0.956,
+      "interpretation": "сильная связь, признаки не независимы"
+    },
+    {
+      "pair": "cooling_power_kw ~ heating_power_kw",
+      "spearman_rho": 0.965,
+      "interpretation": "сильная связь, признаки не независимы"
+    },
+    {
+      "pair": "area_m2 ~ noise_indoor_db",
+      "spearman_rho": 0.526,
+      "interpretation": "умеренная связь"
+    },
+    {
+      "pair": "cooling_power_kw ~ noise_indoor_db",
+      "spearman_rho": 0.496,
+      "interpretation": "умеренная связь"
+    }
+  ]
+}

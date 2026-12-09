@@ -1,0 +1,13 @@
+{
+  "policy_name": "data_driven_youden",
+  "manifest_fingerprint": "db51429e074d6b11",
+  "products_without_analogs_total": 1407,
+  "share_of_catalog_without_analogs": 0.18445201887781856,
+  "sampled": 300,
+  "got_at_least_one_analog": 298,
+  "coverage_rate": 0.9933333333333333,
+  "mean_n_analogs": 4.946666666666666,
+  "median_n_analogs": 5.0,
+  "extrapolated_products_covered": 1398,
+  "min_score_threshold": 0.6
+}

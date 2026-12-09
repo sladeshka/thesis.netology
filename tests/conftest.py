@@ -8,7 +8,14 @@ from typing import Any, Dict, List
 
 import pytest
 
+from src.cleaning import build_profiles_df, merge_profiles_df, prepare_core_df
 from src.config import CONFIG
+from src.features import (
+    BINARY_FIELDS,
+    CATEGORICAL_FIELDS,
+    CORE_NUMERIC_FIELDS,
+    build_feature_df,
+)
 
 CHAR_AREA = "Эффективен для помещ. площадью до"
 CHAR_COOLING = "Номинальная производительность охлаждения"
@@ -137,8 +144,28 @@ def configured_paths(
     return artifacts
 
 
+@pytest.fixture(scope="session")
+def mini_feature_df(tiny_catalog_path: Path):
+    """Мини-матрица признаков на синтетическом каталоге."""
+    records = json.loads(tiny_catalog_path.read_text(encoding="utf-8"))
+
+    profiles = build_profiles_df(records)
+    merged = merge_profiles_df(profiles)
+
+    core = prepare_core_df(
+        cleaned_profiles_df=merged,
+        keywords=CONFIG.TARGET_CATEGORY_KEYWORDS,
+        numeric_fields=CORE_NUMERIC_FIELDS,
+        binary_fields=BINARY_FIELDS,
+        categorical_fields=CATEGORICAL_FIELDS,
+        include_brand_like=True,
+    )
+
+    return build_feature_df(core)
+
+
 @pytest.fixture()
-def tiny_manifest_path(configured_paths, tiny_catalog_path):
+def tiny_manifest_path(configured_paths):
     """Манифест боевой конфигурации на мини-каталоге."""
     from src.pipeline import build_manifest
 

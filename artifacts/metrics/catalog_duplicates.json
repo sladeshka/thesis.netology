@@ -1,0 +1,20 @@
+{
+  "scope": "full_catalog",
+  "scope_label": "Весь каталог до фильтрации по категории",
+  "n_cards": 8881,
+  "n_groups": 7889,
+  "n_singleton_groups": 6993,
+  "n_duplicated_groups": 896,
+  "n_duplicated_cards": 1888,
+  "max_group_size": 8,
+  "dup_share": 0.11169913298052021,
+  "group_size_distribution": {
+    "1": 6993,
+    "2": 855,
+    "3": 17,
+    "4": 2,
+    "5": 17,
+    "6": 3,
+    "8": 2
+  }
+}

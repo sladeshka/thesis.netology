@@ -127,47 +127,6 @@ def _business_category_exact_similarity_series(
 
     return sim.astype(float)
 
-
-def _analog_temp_similarity_series(
-    cand: pd.DataFrame,
-    field: str,
-    q_value: Any,
-    tolerance_fraction: float,
-) -> pd.Series:
-    """
-    Similarity по температуре.
-    """
-    if field not in cand.columns:
-        return pd.Series(0.2, index=cand.index, dtype=float)
-
-    if q_value is None or pd.isna(q_value):
-        return cand[field].notna().astype(float) * 0.2
-
-    try:
-        q = float(q_value)
-    except (TypeError, ValueError):
-        return pd.Series(0.2, index=cand.index, dtype=float)
-
-    vals = pd.to_numeric(cand[field], errors="coerce")
-    allowed_abs = max(abs(q), 1.0) * max(float(tolerance_fraction), EPS)
-
-    diff = (vals - q).abs()
-    inside = vals.notna() & (diff <= allowed_abs)
-
-    sim = pd.Series(0.2, index=cand.index, dtype=float)
-    sim = sim.mask(inside, 1.0)
-
-    outside_scale = max(allowed_abs, 5.0)
-    outside_score = 1.0 - (diff - allowed_abs) / outside_scale
-    outside_score = outside_score.clip(lower=0.0, upper=1.0)
-
-    outside = vals.notna() & ~inside
-    sim = sim.mask(outside, outside_score)
-    sim = sim.where(vals.notna(), 0.2)
-
-    return sim.astype(float)
-
-
 def _critical_mismatch_penalty_series(
     cand: pd.DataFrame,
     query_row: pd.Series,
@@ -323,26 +282,29 @@ class AnalogRecommender:
             if weight <= 0.0:
                 continue
 
-            if field_name == "min_operating_temp_c":
+            kind = self.ctx.field_to_kind.get(field_name, "")
+
+            if kind in {"numeric_relative", "temp_relative"}:
                 tol_fraction = _business_retrieval_tolerance_fraction(
                     field_name,
                     self.ctx,
                     self.config,
                 )
-                component_score = _analog_temp_similarity_series(
+
+                component_score = _analog_numeric_similarity_series(
                     cand=cand,
                     field=field_name,
                     q_value=qrow.get(field_name),
-                    tolerance_fraction=tol_fraction,
+                    tolerance=tol_fraction,
                 )
-            elif field_name == "is_inverter":
+            elif kind == "bool":
                 component_score = _business_bool_similarity_series(
                     cand=cand,
                     field=field_name,
                     q_value=qrow.get(field_name),
                     neutral_score=0.2,
                 )
-            elif field_name in {"refrigerant", "color_inner_body"}:
+            elif kind in {"category_exact", "category_soft", "energy_class"}:
                 component_score = _business_category_exact_similarity_series(
                     cand=cand,
                     field=field_name,
@@ -355,6 +317,7 @@ class AnalogRecommender:
                     self.ctx,
                     self.config,
                 )
+
                 component_score = _analog_numeric_similarity_series(
                     cand=cand,
                     field=field_name,
@@ -807,7 +770,7 @@ def evaluate_business_quality_on_candidate_sets(
             hard_fail_candidates / max(total_candidates, 1)
         ),
         "average_candidate_score": float(np.mean(score_values)) if score_values else 0.0,
-        "top1_pass_rate": float(top1_pass / max(top1_total, 1)),
+        "top1_by_score_pass_rate": float(top1_pass / max(top1_total, 1)),
     }
 
 
@@ -880,73 +843,65 @@ def make_tfidf_ranker(
 
 def make_brand_popularity_ranker(df: pd.DataFrame):
     """
-    Ранкер по популярности brand_like.
+    Бейзлайн: сначала аналоги того же бренда, потом остальные по частоте.
     """
     if "brand_like" not in df.columns:
-        df = df.copy()
-        df["brand_like"] = (
-            df["normalized_name"]
-            .fillna("")
-            .astype(str)
-            .str.split()
-            .map(lambda x: x[0] if x else "")
+        from src.normalization import extract_brand_like
+
+        df = df.assign(
+            brand_like=df["normalized_name"].map(extract_brand_like)
         )
 
     brand_counts = df["brand_like"].value_counts()
-    brand_pop = df["brand_like"].map(brand_counts).fillna(0.0)
 
-    df = df.copy()
-    df["_brand_pop"] = brand_pop
-
-    rng = np.random.default_rng(42)
-    df["_pop_rank"] = df["_brand_pop"] * rng.normal(
-        loc=0.0,
-        scale=0.0001,
-        size=len(df),
+    ranked = df.assign(
+        _brand_pop=df["brand_like"].map(brand_counts).fillna(0.0)
+    ).sort_values(
+        ["_brand_pop", "name"],
+        ascending=[False, True],
+        kind="mergesort",
     )
-
-    df_sorted = df.sort_values(["_brand_pop", "name"], ascending=[False, True])
 
     df_by_brand = {
         brand: group["id"].astype(str).tolist()
-        for brand, group in df_sorted.groupby("brand_like", sort=True)
+        for brand, group in ranked.groupby("brand_like", sort=True)
     }
 
-    global_sorted_ids = df_sorted["id"].astype(str).tolist()
+    global_sorted_ids = ranked["id"].astype(str).tolist()
     all_ids = df["id"].astype(str).tolist()
+
+    id_to_row = df.set_index(df["id"].astype(str))
 
     def ranker(query_id: str, k: int) -> List[str]:
         query_id = str(query_id)
 
-        row = df[df["id"].astype(str) == query_id]
+        if k <= 0:
+            return []
 
-        if row.empty:
+        if query_id not in id_to_row.index:
             return [pid for pid in all_ids if pid != query_id][:k]
 
-        brand = str(row.iloc[0]["brand_like"])
-        candidates = df_by_brand.get(brand, [])
+        brand = str(id_to_row.at[query_id, "brand_like"])
 
-        result = []
-        seen = set()
+        result: List[str] = []
+        seen = {query_id}
 
-        for pid in candidates:
-            if pid == query_id:
+        for pid in df_by_brand.get(brand, []):
+            if pid in seen:
                 continue
 
-            if pid not in seen:
-                result.append(pid)
-                seen.add(pid)
+            seen.add(pid)
+            result.append(pid)
 
             if len(result) >= k:
-                break
+                return result
 
         for pid in global_sorted_ids:
-            if pid == query_id:
+            if pid in seen:
                 continue
 
-            if pid not in seen:
-                result.append(pid)
-                seen.add(pid)
+            seen.add(pid)
+            result.append(pid)
 
             if len(result) >= k:
                 break

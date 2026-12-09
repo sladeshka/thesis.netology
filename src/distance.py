@@ -13,9 +13,9 @@ DISTANCE_TO_SIMILARITY_METHODS = ("euclidean", "manhattan")
 
 
 def build_scaled_numeric_matrix(
-    df: pd.DataFrame,
-    fields: Optional[Sequence[str]] = None,
-    method: str = "robust",
+        df: pd.DataFrame,
+        fields: Optional[Sequence[str]] = None,
+        method: str = "robust",
 ) -> Tuple[np.ndarray, List[str]]:
     """
     Строит нормализованную матрицу числовых признаков.
@@ -54,9 +54,9 @@ def build_scaled_numeric_matrix(
 
 
 def compute_distance_matrix(
-    X: np.ndarray,
-    method: str = "euclidean",
-    chunk_size: int = 512,
+        X: np.ndarray,
+        method: str = "euclidean",
+        chunk_size: int = 512,
 ) -> np.ndarray:
     """
     Полная матрица расстояний во float32.
@@ -87,9 +87,9 @@ def compute_distance_matrix(
         for start in range(0, n, chunk_size):
             stop = min(start + chunk_size, n)
             d2 = (
-                sq[start:stop, None]
-                + sq[None, :]
-                - 2.0 * (X_f64[start:stop] @ X_f64.T)
+                    sq[start:stop, None]
+                    + sq[None, :]
+                    - 2.0 * (X_f64[start:stop] @ X_f64.T)
             )
 
             np.maximum(d2, 0.0, out=d2)
@@ -113,8 +113,8 @@ def compute_distance_matrix(
 
 
 def distance_to_similarity(
-    distances: np.ndarray,
-    method: str,
+        distances: np.ndarray,
+        method: str,
 ) -> np.ndarray:
     """
     Перевод расстояния в оценку близости из [0, 1].
@@ -126,11 +126,11 @@ def distance_to_similarity(
 
 
 def top_k_by_distance(
-    X: np.ndarray,
-    k: int,
-    method: str = "euclidean",
-    query_positions: Optional[Sequence[int]] = None,
-    chunk_size: int = 256,
+        X: np.ndarray,
+        k: int,
+        method: str = "euclidean",
+        query_positions: Optional[Sequence[int]] = None,
+        chunk_size: int = 256,
 ) -> np.ndarray:
     """
     Возвращает индексы top-k соседей по расстоянию без построения полной матрицы.
@@ -204,10 +204,10 @@ def top_k_by_distance(
 
 
 def make_distance_ranker(
-    df: pd.DataFrame,
-    X: np.ndarray,
-    method: str = "euclidean",
-    id_to_pos: Optional[Dict[str, int]] = None,
+        df: pd.DataFrame,
+        X: np.ndarray,
+        method: str = "euclidean",
+        id_to_pos: Optional[Dict[str, int]] = None,
 ):
     """
     Возвращает ранкер с той же сигнатурой, что и другие ранкеры в проекте

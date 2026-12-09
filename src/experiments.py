@@ -21,7 +21,7 @@ def calculate_product_objective(row: pd.Series) -> float:
     return (
         0.35 * row["true_analog_pair_coverage"]
         + 0.30 * row["business_pass_rate_on_candidates"]
-        + 0.15 * row["top1_pass_rate"]
+        + 0.15 * row["top1_by_score_pass_rate"]
         + 0.05 * row["candidate_recall"]
         + 0.10 * row["hitrate@10"]
         + 0.05 * row["mrr"]
@@ -134,7 +134,7 @@ def run_retrieval_grid_search(
                 "business_pass_rate_on_candidates": business_metrics["business_pass_rate_on_candidates"],
                 "critical_reject_rate_on_candidates": business_metrics["critical_reject_rate_on_candidates"],
                 "average_candidate_score": business_metrics["average_candidate_score"],
-                "top1_pass_rate": business_metrics["top1_pass_rate"],
+                "top1_by_score_pass_rate": business_metrics["top1_by_score_pass_rate"],
             }
         )
 

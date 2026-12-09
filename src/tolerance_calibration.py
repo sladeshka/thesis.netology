@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +17,7 @@ from src.normalization import (
     parse_bool_synonyms,
 )
 from src.scoring import (
+    NON_TOLERANCE_KINDS,
     BusinessContext,
     build_analog_ground_truth,
     build_business_context,
@@ -22,7 +25,6 @@ from src.scoring import (
     energy_class_to_score,
     evaluate_business_score_auc,
 )
-
 
 TOLERANCE_FIELDS = [
     "area_m2",
@@ -51,16 +53,26 @@ TOLERANCE_FLOOR_PERCENT = {
 
 
 def get_business_fields(ctx: BusinessContext) -> List[str]:
-    """
-    Поля бизнес-контекста.
-    """
+    """Поля бизнес-контекста."""
     return [item["Field"] for item in ctx.specs]
 
 
+def tolerance_applies_to_kind(kind: str) -> bool:
+    """
+    Применяется ли процентный допуск к признаку данного типа.
+    """
+    return kind not in NON_TOLERANCE_KINDS
+
+
+def tolerance_applies_to_field(field_name: str, ctx: BusinessContext) -> bool:
+    """Применяется ли процентный допуск к конкретному полю."""
+    kind = ctx.field_to_kind.get(field_name, "")
+
+    return tolerance_applies_to_kind(kind)
+
+
 def _to_float(value: Any) -> Optional[float]:
-    """
-    Безопасный перевод в float.
-    """
+    """Безопасный перевод в float."""
     if value is None:
         return None
 
@@ -83,9 +95,7 @@ def _numeric_pair_score(
     candidate_value: Any,
     tolerance: float,
 ) -> Optional[float]:
-    """
-    Proxy-score числовой пары.
-    """
+    """Proxy-score числовой пары."""
     q = _to_float(query_value)
     c = _to_float(candidate_value)
 
@@ -108,9 +118,7 @@ def _bool_pair_score(
     query_value: Any,
     candidate_value: Any,
 ) -> Optional[float]:
-    """
-    Proxy-score булевой пары.
-    """
+    """Proxy-score булевой пары."""
     q = parse_bool_synonyms(query_value)
     c = parse_bool_synonyms(candidate_value)
 
@@ -124,9 +132,7 @@ def _category_pair_score(
     query_value: Any,
     candidate_value: Any,
 ) -> Optional[float]:
-    """
-    Proxy-score категориальной пары.
-    """
+    """Proxy-score категориальной пары."""
     q_missing = is_nullish_value(query_value)
     c_missing = is_nullish_value(candidate_value)
 
@@ -146,9 +152,7 @@ def _energy_class_pair_score(
     query_value: Any,
     candidate_value: Any,
 ) -> Optional[float]:
-    """
-    Proxy-score класса энергоэффективности.
-    """
+    """Proxy-score класса энергоэффективности."""
     q_score = energy_class_to_score(query_value)
     c_score = energy_class_to_score(candidate_value)
 
@@ -253,15 +257,16 @@ def pair_business_score(
 
 
 def _load_evaluable_ground_truth(path: Path) -> Optional[Dict[str, set]]:
-    """
-    Читает evaluable ground truth из файла.
-    """
+    """Читает evaluable ground truth из файла."""
     if not path.exists():
         return None
 
     raw = load_optional_json(path)
 
     if raw is None:
+        return None
+
+    if not isinstance(raw, dict):
         return None
 
     return {
@@ -276,9 +281,7 @@ def load_or_build_evaluable_ground_truth(
     output_path: Path,
     threshold: float = 0.60,
 ) -> Dict[str, set]:
-    """
-    Читает или строит evaluable ground truth.
-    """
+    """Читает или строит evaluable ground truth."""
     evaluable_ground_truth = _load_evaluable_ground_truth(output_path)
 
     if evaluable_ground_truth is not None:
@@ -314,9 +317,7 @@ def _extract_pair_values(
     fields: List[str],
     records: Dict[str, pd.Series],
 ) -> pd.DataFrame:
-    """
-    Извлекает значения полей для пар.
-    """
+    """Извлекает значения полей для пар."""
     records_out = []
 
     for _, pair in pair_df.iterrows():
@@ -352,9 +353,7 @@ def build_pair_values(
     pair_df: pd.DataFrame,
     fields: List[str],
 ) -> pd.DataFrame:
-    """
-    Строит таблицу значений полей для пар.
-    """
+    """Строит таблицу значений полей для пар."""
     records = {
         str(row["id"]).strip(): row
         for _, row in feature_df.iterrows()
@@ -371,9 +370,7 @@ def numeric_diff_fraction(
     query_value: Any,
     candidate_value: Any,
 ) -> Optional[float]:
-    """
-    Относительная разница числовых признаков.
-    """
+    """Относительная разница числовых признаков."""
     if query_value is None or candidate_value is None:
         return None
 
@@ -396,9 +393,7 @@ def bool_mismatch(
     query_value: Any,
     candidate_value: Any,
 ) -> Optional[int]:
-    """
-    Mismatch булевого признака.
-    """
+    """Mismatch булевого признака."""
     q = parse_bool_synonyms(query_value)
     c = parse_bool_synonyms(candidate_value)
 
@@ -412,9 +407,7 @@ def category_mismatch(
     query_value: Any,
     candidate_value: Any,
 ) -> Optional[int]:
-    """
-    Mismatch категориального признака.
-    """
+    """Mismatch категориального признака."""
     if is_nullish_value(query_value) or is_nullish_value(candidate_value):
         return None
 
@@ -428,9 +421,7 @@ def energy_class_gap(
     query_value: Any,
     candidate_value: Any,
 ) -> Optional[float]:
-    """
-    Насколько кандидат хуже по энергоклассу.
-    """
+    """Насколько кандидат хуже по энергоклассу."""
     q_score = energy_class_to_score(query_value)
     c_score = energy_class_to_score(candidate_value)
 
@@ -441,9 +432,7 @@ def energy_class_gap(
 
 
 def _diff_function_for_kind(kind: str):
-    """
-    Функция difference по типу признака.
-    """
+    """Функция difference по типу признака."""
     if kind in {"numeric_relative", "temp_relative"}:
         return numeric_diff_fraction
 
@@ -461,9 +450,7 @@ def threshold_metrics_table(
     negative_diffs: List[float],
     grid: np.ndarray,
 ) -> pd.DataFrame:
-    """
-    TPR/FPR/Youden по сетке порогов.
-    """
+    """TPR/FPR/Youden по сетке порогов."""
     rows = []
     n_pos = len(positive_diffs)
     n_neg = len(negative_diffs)
@@ -492,9 +479,7 @@ def threshold_metrics_table(
 
 
 def select_best_tolerance(metrics_df: pd.DataFrame) -> Optional[Dict[str, Any]]:
-    """
-    Лучший tolerance по максимуму Youden J.
-    """
+    """Лучший tolerance по максимуму Youden J."""
     if metrics_df.empty:
         return None
 
@@ -512,9 +497,7 @@ def compute_auc(
     y_true: Any,
     diffs: Any,
 ) -> Optional[float]:
-    """
-    AUC, где меньший diff означает более позитивный сигнал.
-    """
+    """AUC, где меньший diff означает более позитивный сигнал."""
     y_true = np.asarray(y_true)
     diffs = np.asarray(diffs, dtype=float)
 
@@ -533,20 +516,27 @@ def build_config_with_recommended_tolerances(
 ) -> AnalogConfig:
     """
     Копия конфига с обновлёнными допусками.
+
+    Для признаков, где процентный допуск не применяется (булевы,
+    категориальные, энергокласс), значение из карты отбрасывается:
+    иначе в спецификацию попадает число, которое нигде не читается.
     """
     new_specs = []
 
     for spec in base_config.BUSINESS_CHARACTERISTICS:
         spec_copy = dict(spec)
         field_name = spec_copy["Field"]
+        kind = spec_copy.get("Kind", "")
+
+        if not tolerance_applies_to_kind(kind):
+            spec_copy["TolerancePercent"] = None
+            new_specs.append(spec_copy)
+            continue
 
         if field_name in recommended_percent_by_field:
             tol = recommended_percent_by_field[field_name]
 
-            if tol is not None:
-                if pd.isna(tol):
-                    continue
-
+            if tol is not None and not pd.isna(tol):
                 spec_copy["TolerancePercent"] = {
                     "$numberDecimal": f"{float(tol):.2f}"
                 }
@@ -561,9 +551,7 @@ def choose_precision_limited_tolerance(
     fpr_limit: float = FPR_LIMIT,
     objective: str = "tpr",
 ) -> Optional[float]:
-    """
-    Tolerance при ограничении FPR.
-    """
+    """Tolerance при ограничении FPR."""
     if field_long_df.empty:
         return None
 
@@ -592,9 +580,7 @@ def choose_recall_protected_tolerance(
     field_long_df: pd.DataFrame,
     min_tpr: float = MIN_TPR_RECALL_PROTECTED,
 ) -> Optional[float]:
-    """
-    Tolerance с защитой recall.
-    """
+    """Tolerance с защитой recall."""
     if field_long_df.empty:
         return None
 
@@ -612,9 +598,7 @@ def choose_recall_protected_tolerance(
 
 
 def _percent_to_fraction(value: Any) -> Optional[float]:
-    """
-    Процент в долю.
-    """
+    """Процент в долю."""
     if value is None:
         return None
 
@@ -625,9 +609,7 @@ def _percent_to_fraction(value: Any) -> Optional[float]:
 
 
 def _floor_fraction_for_field(field_name: str) -> Optional[float]:
-    """
-    Бизнес-флор для поля.
-    """
+    """Бизнес-флор для поля."""
     value = TOLERANCE_FLOOR_PERCENT.get(field_name)
 
     return _percent_to_fraction(value)
@@ -642,7 +624,14 @@ def _policy_percent_by_field(
     """
     result = {}
 
-    for _, row in summary_df.iterrows():
+    if "kind" not in summary_df.columns:
+        applicable = summary_df
+    else:
+        applicable = summary_df[
+            summary_df["kind"].map(tolerance_applies_to_kind)
+        ]
+
+    for _, row in applicable.iterrows():
         value = row[column]
 
         if value is None:
@@ -659,9 +648,7 @@ def _policy_percent_by_field(
 def build_policy_percent_by_field(
     summary_df: pd.DataFrame,
 ) -> Dict[str, Dict[str, float]]:
-    """
-    Строит словарь policy -> {field: tolerance_percent}.
-    """
+    """Строит словарь policy -> {field: tolerance_percent}."""
     policy_columns = {
         "current_business": "current_tolerance",
         "data_driven_youden": "data_driven_tolerance",
@@ -679,9 +666,7 @@ def build_policy_contexts(
     config: AnalogConfig,
     policy_percent_by_field: Dict[str, Dict[str, float]],
 ) -> Dict[str, BusinessContext]:
-    """
-    BusinessContext для каждой политики.
-    """
+    """BusinessContext для каждой политики."""
     policy_contexts = {}
 
     for policy_name, percent_by_field in policy_percent_by_field.items():
@@ -787,7 +772,9 @@ def calibrate_field_tolerance(
         else None
     )
 
-    if recommended_tolerance is not None:
+    applies = tolerance_applies_to_kind(kind)
+
+    if recommended_tolerance is not None and applies:
         recommended_retrieval_tolerance = float(
             max(
                 config.RETRIEVAL_MIN_TOLERANCE_FRACTION,
@@ -826,6 +813,7 @@ def calibrate_field_tolerance(
     summary_row = {
         "field": field_name,
         "kind": kind,
+        "tolerance_applies": applies,
         "n_calibration_positive_valid": int(len(positive_diffs)),
         "n_calibration_negative_valid": int(len(negative_diffs)),
         "n_control_positive_valid": int(len(control_positive_diffs)),
@@ -848,6 +836,7 @@ def calibrate_field_tolerance(
     control_validation_row = {
         "field": field_name,
         "kind": kind,
+        "tolerance_applies": applies,
         "recommended_tolerance": recommended_tolerance,
         "control_tpr": control_tpr_at_recommended,
         "control_fpr": control_fpr_at_recommended,
@@ -873,6 +862,9 @@ def build_extended_tolerance_summary(
     """
     out = tolerance_calibration_summary_df.copy()
 
+    if "tolerance_applies" not in out.columns:
+        out["tolerance_applies"] = out["kind"].map(tolerance_applies_to_kind)
+
     out["current_tolerance_percent"] = out["current_tolerance"] * 100.0
     out["data_driven_tolerance"] = out["pure_learned_tolerance_youden"]
     out["data_driven_tolerance_percent"] = out["data_driven_tolerance"] * 100.0
@@ -880,6 +872,9 @@ def build_extended_tolerance_summary(
     def _business_safe_tolerance(row: pd.Series) -> Optional[float]:
         learned = row["data_driven_tolerance"]
         floor = _floor_fraction_for_field(row["field"])
+
+        if not bool(row.get("tolerance_applies", True)):
+            return None
 
         if pd.isna(learned):
             return floor
@@ -894,22 +889,30 @@ def build_extended_tolerance_summary(
 
     precision_limited_col = f"precision_limited_tolerance_fpr_{fpr_limit:.2f}"
 
-    out[precision_limited_col] = out["field"].map(
-        lambda field: choose_precision_limited_tolerance(
-            field_long_df=tolerance_long_df[tolerance_long_df["field"] == field],
+    def _precision_limited(row: pd.Series) -> Optional[float]:
+        if not bool(row.get("tolerance_applies", True)):
+            return None
+
+        return choose_precision_limited_tolerance(
+            field_long_df=tolerance_long_df[tolerance_long_df["field"] == row["field"]],
             fpr_limit=fpr_limit,
             objective="tpr",
         )
-    )
+
+    def _recall_protected(row: pd.Series) -> Optional[float]:
+        if not bool(row.get("tolerance_applies", True)):
+            return None
+
+        return choose_recall_protected_tolerance(
+            field_long_df=tolerance_long_df[tolerance_long_df["field"] == row["field"]],
+            min_tpr=min_tpr,
+        )
+
+    out[precision_limited_col] = out.apply(_precision_limited, axis=1)
 
     out[f"{precision_limited_col}_percent"] = out[precision_limited_col] * 100.0
 
-    out["recall_protected_tolerance"] = out["field"].map(
-        lambda field: choose_recall_protected_tolerance(
-            field_long_df=tolerance_long_df[tolerance_long_df["field"] == field],
-            min_tpr=min_tpr,
-        )
-    )
+    out["recall_protected_tolerance"] = out.apply(_recall_protected, axis=1)
 
     out["recall_protected_tolerance_percent"] = (
         out["recall_protected_tolerance"] * 100.0
@@ -1004,9 +1007,7 @@ def shadow_validate_policies(
     max_queries: Optional[int] = None,
     random_state: int = 42,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Shadow validation политик.
-    """
+    """Shadow validation политик на выборке запросов."""
     query_ids = sorted(ground_truth.keys())
 
     if max_queries is not None and len(query_ids) > max_queries:
@@ -1083,9 +1084,7 @@ def augment_policy_comparison_with_business_auc(
     policy_contexts: Dict[str, BusinessContext],
     config: AnalogConfig,
 ) -> pd.DataFrame:
-    """
-    Добавляет business_auc в сравнение политик.
-    """
+    """Добавляет business_auc в сравнение политик."""
     if policy_comparison_df.empty:
         return policy_comparison_df
 
@@ -1148,14 +1147,18 @@ def select_best_policy(
 
     if not eligible_policies.empty:
         best_policy = eligible_policies["top1_hit_rate"].idxmax()
+        constraint_satisfied = True
     else:
         best_policy = table["top1_hit_rate"].idxmax()
+        constraint_satisfied = False
 
     table["is_best"] = table.index == best_policy
 
     best_policy_info = {
         "selection_rule": "max top1_hit_rate subject to precision@3 >= target",
         "precision3_target": precision3_target,
+        "precision3_constraint_satisfied": bool(constraint_satisfied),
+        "fallback_rule_applied": not bool(constraint_satisfied),
         "best_policy": best_policy,
         "policy_metrics": table.loc[best_policy].to_dict(),
     }
@@ -1167,9 +1170,7 @@ def business_tolerance_to_retrieval_fraction(
     tolerance_percent: Optional[float],
     config: AnalogConfig,
 ) -> Optional[float]:
-    """
-    Бизнес-допуск -> допуск retrieval-слоя.
-    """
+    """Бизнес-допуск -> допуск retrieval-слоя."""
     if tolerance_percent is None:
         return None
 
@@ -1202,39 +1203,88 @@ def build_final_recommendations_df(
     """
     out = tolerance_summary_extended_df.copy()
 
+    if "kind" not in out.columns:
+        out["kind"] = out["field"].map(
+            lambda field: final_ctx.field_to_kind.get(field, "")
+        )
+
+    out["tolerance_applies"] = out["kind"].map(tolerance_applies_to_kind)
+
     final_percent_map: Dict[str, Optional[float]] = {}
+    final_fraction_map: Dict[str, Optional[float]] = {}
+    final_retrieval_map: Dict[str, Optional[float]] = {}
 
     for field_name in all_fields:
+        kind = final_ctx.field_to_kind.get(field_name, "")
+        applies = tolerance_applies_to_kind(kind)
+
+        if not applies:
+            final_percent_map[field_name] = None
+            final_fraction_map[field_name] = None
+            final_retrieval_map[field_name] = None
+            continue
+
         value = final_ctx.field_to_tolerance.get(field_name)
 
         if value is None:
             final_percent_map[field_name] = None
+            final_fraction_map[field_name] = None
+            final_retrieval_map[field_name] = None
             continue
 
         try:
-            final_percent_map[field_name] = float(value)
+            percent_value = float(value)
         except Exception:
             final_percent_map[field_name] = None
+            final_fraction_map[field_name] = None
+            final_retrieval_map[field_name] = None
+            continue
+
+        fraction_value = percent_value / 100.0
+
+        final_percent_map[field_name] = percent_value
+        final_fraction_map[field_name] = fraction_value
+        final_retrieval_map[field_name] = business_tolerance_to_retrieval_fraction(
+            percent_value,
+            config,
+        )
 
     out["best_policy"] = final_policy_name
+
     out["final_recommended_tolerance_percent"] = out["field"].map(final_percent_map)
+    out["final_recommended_tolerance_fraction"] = out["field"].map(final_fraction_map)
+    out["final_retrieval_tolerance_fraction"] = out["field"].map(final_retrieval_map)
 
-    out["final_recommended_tolerance_fraction"] = (
-        out["final_recommended_tolerance_percent"]
-        .map(lambda x: None if x is None or pd.isna(x) else float(x) / 100.0)
-    )
+    ordered_columns = [
+        column
+        for column in [
+            "field",
+            "kind",
+            "tolerance_applies",
+            "best_policy",
+            "current_tolerance",
+            "current_tolerance_percent",
+            "pure_learned_tolerance_youden",
+            "data_driven_tolerance",
+            "data_driven_tolerance_percent",
+            "business_safe_tolerance",
+            "business_safe_tolerance_percent",
+            f"precision_limited_tolerance_fpr_{FPR_LIMIT:.2f}",
+            f"precision_limited_tolerance_fpr_{FPR_LIMIT:.2f}_percent",
+            "recall_protected_tolerance",
+            "recall_protected_tolerance_percent",
+            "final_recommended_tolerance_percent",
+            "final_recommended_tolerance_fraction",
+            "final_retrieval_tolerance_fraction",
+        ]
+        if column in out.columns
+    ]
 
-    out["final_retrieval_tolerance_fraction"] = (
-        out["final_recommended_tolerance_fraction"]
-        .map(
-            lambda x: business_tolerance_to_retrieval_fraction(
-                None if x is None or pd.isna(x) else float(x) * 100.0,
-                config,
-            )
-        )
-    )
+    remaining_columns = [column for column in out.columns if column not in ordered_columns]
 
-    return out
+    out = out[ordered_columns + remaining_columns]
+
+    return out.reset_index(drop=True)
 
 
 def build_analysis_plan(
@@ -1246,9 +1296,7 @@ def build_analysis_plan(
     config: AnalogConfig,
     gt_variant: str = "evaluable",
 ) -> Dict[str, Any]:
-    """
-    План анализа после фиксации политики.
-    """
+    """План анализа после фиксации политики."""
     return {
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "project_version": config.VERSION,
@@ -1274,7 +1322,5 @@ def save_analysis_plan(
     plan: Dict[str, Any],
     output_path: Path,
 ) -> Path:
-    """
-    Сохраняет план анализа.
-    """
+    """Сохраняет план анализа."""
     return save_json(plan, output_path)

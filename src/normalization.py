@@ -81,30 +81,28 @@ def detect_power_unit(raw: Any) -> Optional[str]:
 
 
 def normalize_power_kw(raw: Any) -> Optional[float]:
+    """
+    Приводит мощность к кВт.
+    """
     value = parse_number(raw)
+
     if value is None or value <= 0:
         return None
 
     unit = detect_power_unit(raw)
-    BTU_TO_KW = 0.00029307107
 
     if unit == "BTU":
         kw = value * BTU_TO_KW
     elif unit == "W":
         kw = value / 1000.0
-    elif unit in {"KW", "KW_PER_H"}:
+    elif unit == "KW":
         kw = value
+    elif value > POWER_W_LIKELY_MIN:
+        kw = value / 1000.0
     else:
-        if isinstance(raw, str):
-            text = normalize_text(raw)
-            if value > 100 and any(token in text for token in [" ", "w", "вт", "btu"]):
-                kw = value / 1000.0
-            else:
-                kw = value
-        else:
-            kw = value
+        kw = value
 
-    if kw <= 0 or kw > 250:
+    if kw < POWER_KW_MIN or kw > POWER_KW_MAX:
         return None
 
     return float(kw)
@@ -326,6 +324,11 @@ BOOL_FALSE_PHRASES = [
     "не",
     "нет",
 ]
+
+BTU_TO_KW = 0.00029307107
+POWER_KW_MIN = 0.5
+POWER_KW_MAX = 40.0
+POWER_W_LIKELY_MIN = 100.0
 
 
 def is_nullish_value(value: Any) -> bool:
@@ -864,3 +867,45 @@ NUMERIC_PARSERS = {
     "noise_indoor_db": normalize_noise_db,
     "min_operating_temp_c": normalize_temp_c,
 }
+
+NAME_STOPWORDS: Set[str] = {
+    "сплит", "сплит-система", "система", "системы", "систем",
+    "инверторная", "инверторный", "инверторное", "инвертор",
+    "инвертора", "кондиционер", "кондиционеры", "кондиционирование",
+    "мульти", "мульти-сплит", "мультизональная",
+    "канальный", "кассетный", "кассетная", "напольно-потолочный",
+    "колонного", "колонтного", "пFlush", "стеновой", "потолочный",
+    "внутренний", "внешний", "наружный", "блок", "блока", "блоков",
+    "тип", "типа", "модель", "серии", "серия", "бренд",
+    "with", "the", "for", "and", "type", "series",
+}
+
+MIN_BRAND_TOKEN_LENGTH = 3
+
+def extract_brand_like(name: Any) -> str:
+    """
+    Достаёт первое значимое слово названия — приближение к бренду.
+    """
+    if name is None:
+        return ""
+
+    text = normalize_text(name)
+
+    if not text:
+        return ""
+
+    for token in text.split():
+        token = token.strip("-/()")
+
+        if len(token) < MIN_BRAND_TOKEN_LENGTH:
+            continue
+
+        if token in NAME_STOPWORDS:
+            continue
+
+        if token.isdigit():
+            continue
+
+        return token
+
+    return ""

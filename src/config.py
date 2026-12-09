@@ -1,14 +1,15 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
-from src.paths import CATALOG_FILE
+
+from src.paths import ARTIFACTS_DIR, CATALOG_FILE
 
 
 @dataclass
 class AnalogConfig:
     DATA_PATH: str = str(CATALOG_FILE)
-    OUTPUT_DIR: str = "artifacts"
+    OUTPUT_DIR: str = str(ARTIFACTS_DIR)
     PROJECT_NAME: str = "ventilation_analog_selection"
-    VERSION: str = "4.2.0_unified"
+    VERSION: str = "4.3.0_unified"
 
     RANDOM_STATE: int = 42
     TEST_SIZE: float = 0.2
@@ -18,7 +19,6 @@ class AnalogConfig:
         default_factory=lambda: [
             "сплит",
             "кондицион",
-            "кондиционер",
         ]
     )
 
@@ -148,6 +148,42 @@ class AnalogConfig:
                 "Importance": 2,
                 "TolerancePercent": None,
                 "Unit": "",
+            },
+        ]
+    )
+
+    TARGET_CATEGORIES: List[Dict[str, Any]] = field(
+        default_factory=lambda: [
+            {
+                "id": "split",
+                "name": "Сплит-системы",
+                "keywords": ["сплит-система", "сплит система", "сплит"],
+            },
+            {
+                "id": "multisplit",
+                "name": "Мульти-сплит",
+                "keywords": [
+                    "мульти-сплит",
+                    "мульти сплит",
+                    "мультизональная",
+                    "multisplit",
+                    "multi split",
+                ],
+            },
+            {
+                "id": "cassette",
+                "name": "Кассетные",
+                "keywords": ["касетн", "cassette"],
+            },
+            {
+                "id": "floor_ceiling",
+                "name": "Напольно-потолочные",
+                "keywords": ["напольно-потолочн", "потолочн"],
+            },
+            {
+                "id": "ducted",
+                "name": "Канальные",
+                "keywords": ["канальн", "ducted"],
             },
         ]
     )

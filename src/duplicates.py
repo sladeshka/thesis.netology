@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
 
 from src.normalization import parse_number
 
-SIGNATURE_NUMERIC_FIELDS: List[Tuple[str, int]] = [
+SIGNATURE_NUMERIC_FIELDS: List[tuple[str, int]] = [
     ("cooling_power_kw", 1),
     ("area_m2", 0),
     ("noise_indoor_db", 0),
@@ -15,11 +15,17 @@ SIGNATURE_NUMERIC_FIELDS: List[Tuple[str, int]] = [
 
 _BRACKET_SUFFIX_RE = re.compile(r"\([^)]*\)")
 _NON_ALNUM_RE = re.compile(r"[^a-zа-яё0-9]+")
+
 DUPLICATE_COLUMNS = [
     "duplicate_group_id",
     "duplicate_group_size",
     "is_primary_card",
 ]
+
+DUPLICATE_REPORT_SCOPES = {
+    "target_category": "Целевая категория (сплит-системы и кондиционеры)",
+    "full_catalog": "Весь каталог до фильтрации по категории",
+}
 
 
 def resolve_column(df: pd.DataFrame, field: str) -> Optional[str]:
@@ -58,7 +64,7 @@ def normalize_name_for_signature(value: Any) -> str:
 
 
 def _format_rounded(value: Any, ndigits: int) -> str:
-    """Округляет параметр до «g»-вида, чтобы 2.60 и 2.604 дали 2.6."""
+    """Округляет параметр до вида, чтобы 2.60 и 2.604 дали одно значение."""
     number = parse_number(value)
 
     if number is None:
@@ -104,9 +110,7 @@ def build_card_signature(row: pd.Series) -> str:
     """
     Подпись карточки для одной строки.
     """
-    one_row_df = row.to_frame().T
-
-    return str(build_signature_series(one_row_df).iloc[0])
+    return str(build_signature_series(row.to_frame().T).iloc[0])
 
 
 def build_group_map(feature_df: pd.DataFrame) -> Dict[str, str]:
@@ -116,6 +120,7 @@ def build_group_map(feature_df: pd.DataFrame) -> Dict[str, str]:
     signatures = build_signature_series(feature_df)
 
     unique_signatures = sorted(str(s) for s in signatures.unique())
+
     signature_to_group = {
         signature: f"group_{idx:05d}"
         for idx, signature in enumerate(unique_signatures)
@@ -142,7 +147,6 @@ def annotate_duplicates(df: pd.DataFrame) -> pd.DataFrame:
         out["duplicate_group_id"].map(group_sizes).fillna(1).astype(int)
     )
 
-    # Основная карточка — первая по id внутри группы
     out["is_primary_card"] = (
         out.sort_values(["duplicate_group_id", "id"])
         .groupby("duplicate_group_id")
@@ -154,21 +158,30 @@ def annotate_duplicates(df: pd.DataFrame) -> pd.DataFrame:
     return out.sort_index()
 
 
-def build_duplicate_report(feature_df: pd.DataFrame) -> Dict[str, Any]:
+def build_duplicate_report(
+        feature_df: pd.DataFrame,
+        scope: str = "target_category",
+) -> Dict[str, Any]:
     """
-    Сводка по дублям для EDA и для ДП.
+    Сводка по дублям.
     """
     group_map = build_group_map(feature_df)
-    groups = pd.Series(list(group_map.values()))
+
+    groups = pd.Series(list(group_map.values()), index=feature_df.index)
     sizes = groups.value_counts()
 
     n_cards = int(len(feature_df))
     n_groups = int(groups.nunique())
+    n_singletons = int((sizes == 1).sum())
 
     return {
+        "scope": scope,
+        "scope_label": DUPLICATE_REPORT_SCOPES.get(scope, scope),
         "n_cards": n_cards,
         "n_groups": n_groups,
-        "n_duplicated_cards": int((sizes > 1).sum()),
+        "n_singleton_groups": n_singletons,
+        "n_duplicated_groups": int((sizes > 1).sum()),
+        "n_duplicated_cards": int(n_cards - n_singletons),
         "max_group_size": int(sizes.max()) if not sizes.empty else 1,
         "dup_share": float((n_cards - n_groups) / max(n_cards, 1)),
         "group_size_distribution": {
@@ -179,10 +192,12 @@ def build_duplicate_report(feature_df: pd.DataFrame) -> Dict[str, Any]:
 
 
 def top_groups_examples(
-    feature_df: pd.DataFrame,
-    top_n: int = 10,
+        feature_df: pd.DataFrame,
+        top_n: int = 10,
 ) -> pd.DataFrame:
-    """Примеры крупнейших групп дублей — для наглядности в EDA."""
+    """
+    Примеры крупнейших групп дублей — для наглядности в EDA.
+    """
     group_map = build_group_map(feature_df)
 
     df = feature_df.copy()
@@ -190,12 +205,12 @@ def top_groups_examples(
 
     top_groups = df["duplicate_group_id"].value_counts().head(top_n)
 
+    has_code = "code" in df.columns
+
     rows: List[Dict[str, Any]] = []
 
     for group_id, size in top_groups.items():
         group_df = df[df["duplicate_group_id"] == group_id]
-
-        has_code = "code" in df.columns and group_df["code"].notna().any()
 
         rows.append(
             {
@@ -211,9 +226,9 @@ def top_groups_examples(
 
 
 def deduplicate_ranking(
-    predicted_ids: Sequence[str],
-    group_map: Dict[str, str],
-    k: int,
+        predicted_ids: Sequence[str],
+        group_map: Dict[str, str],
+        k: int,
 ) -> List[str]:
     """
     Оставляет в ранжировании по одному товару на логическую группу.
@@ -237,10 +252,10 @@ def deduplicate_ranking(
 
 
 def group_aware_hit_rate_at_k(
-    true_ids: Sequence[str],
-    predicted_ids: Sequence[str],
-    group_map: Dict[str, str],
-    k: int,
+        true_ids: Sequence[str],
+        predicted_ids: Sequence[str],
+        group_map: Dict[str, str],
+        k: int,
 ) -> float:
     """
     HitRate@K, где попаданием считается совпадение логической группы.

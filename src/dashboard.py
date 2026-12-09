@@ -123,7 +123,7 @@ def render_dashboard_html(payload: Dict[str, Any]) -> str:
             f'<div class="chart-list">'
             + "\n".join(rows)
             + "</div>"
-            f"</section>"
+              f"</section>"
         )
 
     tables_html = []
@@ -737,9 +737,9 @@ def _analogs_diagnostics_table(stats: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _weighted_items(
-    values: Dict[str, Any],
-    specs: List[Dict[str, Any]],
-    value_key: str,
+        values: Dict[str, Any],
+        specs: List[Dict[str, Any]],
+        value_key: str,
 ) -> List[Dict[str, Any]]:
     items = []
 
@@ -843,12 +843,12 @@ def _render_table_html(table: Any) -> str:
             )
 
         return (
-            "<table>"
-            "<thead><tr><th>Значение</th></tr></thead>"
-            "<tbody>"
-            + "".join(f"<tr><td>{html.escape(str(item))}</td></tr>" for item in table)
-            + "</tbody>"
-            "</table>"
+                "<table>"
+                "<thead><tr><th>Значение</th></tr></thead>"
+                "<tbody>"
+                + "".join(f"<tr><td>{html.escape(str(item))}</td></tr>" for item in table)
+                + "</tbody>"
+                  "</table>"
         )
 
     if isinstance(table, dict):

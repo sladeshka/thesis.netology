@@ -1,0 +1,11 @@
+{
+  "n_products": 7628,
+  "n_features_numeric": 5,
+  "n_features_binary": 3,
+  "n_features_categorical": 3,
+  "mean_core_numeric_completeness": 0.5607498689040377,
+  "share_products_with_analogs": 0.8155479811221814,
+  "n_physical_products": 6763,
+  "n_duplicated_cards": 1723,
+  "duplicate_card_share": 0.11339800734137384
+}

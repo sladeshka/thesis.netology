@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import time
 from contextlib import asynccontextmanager
@@ -5,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import pandas as pd
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,12 +17,16 @@ from pydantic import BaseModel, Field
 from src.common import LOGGER, ensure_output_layout
 from src.config import CONFIG
 from src.dashboard import build_dashboard_payload, render_dashboard_html
-from src.paths import PIPELINE_MANIFEST_FILE
+from src.paths import ARTIFACTS_DIR, PIPELINE_MANIFEST_FILE, PROJECT_ROOT
 from src.pipeline import build_service
 from src.service import AnalogSelectionService
+from src.scoring import NON_TOLERANCE_KINDS
 
 API_VERSION = os.getenv("ANALOG_API_VERSION", CONFIG.VERSION)
 PROJECT_NAME = CONFIG.PROJECT_NAME
+
+MANIFEST_SUBPATH = Path("models") / "final_pipeline_manifest.json"
+CATALOG_SUBPATH = Path("data") / "raw" / "catalog_products.json"
 
 
 class PredictRequest(BaseModel):
@@ -30,6 +37,10 @@ class PredictRequest(BaseModel):
         default=True,
         description="Возвращать component_details и reasons.",
     )
+    deduplicate: bool = Field(
+        default=True,
+        description="Оставлять по одному товару на логическую группу дублей.",
+    )
 
 
 class PredictByIdRequest(BaseModel):
@@ -37,6 +48,7 @@ class PredictByIdRequest(BaseModel):
     k: int = Field(default=CONFIG.DEFAULT_K, ge=1, le=50)
     min_score: float = Field(default=CONFIG.DEFAULT_MIN_SCORE, ge=0.0, le=1.0)
     include_details: bool = Field(default=True)
+    deduplicate: bool = Field(default=True)
 
 
 class ComponentDetail(BaseModel):
@@ -122,7 +134,8 @@ class BusinessParametersResponse(BaseModel):
     policy_source: Optional[str] = None
     business_weights: Dict[str, float]
     retrieval_weights: Dict[str, float]
-    tolerances_percent: Dict[str, Optional[float]]
+    tolerances_percent: Dict[str, Optional[float]] = Field(default_factory=dict)
+    applied_tolerances_percent: Dict[str, float] = Field(default_factory=dict)
     business_characteristics: List[Dict[str, object]]
 
 
@@ -147,6 +160,7 @@ class StatsResponse(BaseModel):
     business_weights: Dict[str, float]
     retrieval_weights: Dict[str, float] = Field(default_factory=dict)
     tolerances_percent: Dict[str, Optional[float]] = Field(default_factory=dict)
+    applied_tolerances_percent: Dict[str, float] = Field(default_factory=dict)
     valid_coverage: Dict[str, float]
 
     source_quality: Optional[Dict[str, Any]] = None
@@ -166,23 +180,79 @@ class DashboardResponse(BaseModel):
     tables: Dict[str, Any] = Field(default_factory=dict)
 
 
+class CategoriesResponse(BaseModel):
+    total_products: int
+    categories: List[Dict[str, Any]]
+
+
 service: Optional[AnalogSelectionService] = None
 system_ready: bool = False
 
 
-def _resolve_manifest_path() -> Path:
+def _dedupe_paths(paths: List[Path]) -> List[Path]:
+    """Убирает дубликаты после нормализации путей."""
+    result: List[Path] = []
+    seen: set = set()
+
+    for candidate in paths:
+        try:
+            key = str(candidate.resolve())
+        except OSError:
+            key = str(candidate)
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+        result.append(candidate)
+
+    return result
+
+
+def _manifest_candidates() -> List[Path]:
+    """Кандидаты на путь к манифесту в порядке приоритета."""
+    candidates: List[Path] = []
+
     env_path = os.getenv("ANALOG_MANIFEST_PATH")
 
     if env_path:
-        return Path(env_path)
+        candidates.append(Path(env_path).expanduser())
 
-    artifacts = ensure_output_layout(CONFIG.OUTPUT_DIR)
-    candidate = artifacts["root"] / "models" / "final_pipeline_manifest.json"
+    candidates.extend([
+        ARTIFACTS_DIR / MANIFEST_SUBPATH,
+        Path(CONFIG.OUTPUT_DIR).expanduser() / MANIFEST_SUBPATH,
+        Path.cwd() / "artifacts" / MANIFEST_SUBPATH,
+        PROJECT_ROOT / "artifacts" / MANIFEST_SUBPATH,
+        PIPELINE_MANIFEST_FILE,
+    ])
 
-    if candidate.exists():
-        return candidate
+    return _dedupe_paths(candidates)
 
-    return Path(PIPELINE_MANIFEST_FILE)
+
+def _resolve_manifest_path() -> Path:
+    """Возвращает первый существующий манифест либо дефолтный путь для ошибки."""
+    for candidate in _manifest_candidates():
+        if candidate.is_file():
+            LOGGER.info("Манифест найден: %s", candidate)
+            return candidate
+
+    return _manifest_candidates()[0]
+
+
+def _resolve_data_path() -> Path:
+    """Аналогично манифесту: каталог ищем в нескольких типовых местах."""
+    candidates = _dedupe_paths([
+        Path(CONFIG.DATA_PATH).expanduser(),
+        PROJECT_ROOT / CATALOG_SUBPATH,
+        Path.cwd() / CATALOG_SUBPATH,
+        ARTIFACTS_DIR / CATALOG_SUBPATH,
+    ])
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+
+    return candidates[0]
 
 
 @asynccontextmanager
@@ -194,30 +264,43 @@ async def lifespan(app: FastAPI):
     ensure_output_layout(CONFIG.OUTPUT_DIR)
 
     manifest_path = _resolve_manifest_path()
+
+    if not manifest_path.is_file():
+        searched = "\n".join(f"    - {path}" for path in _manifest_candidates())
+
+        raise FileNotFoundError(
+            "Манифест боевой конфигурации не найден.\n"
+            f"Проверил пути:\n{searched}\n"
+            "Запусти ноутбук 05_calibration_and_policy_selection — "
+            "он создаёт artifacts/models/final_pipeline_manifest.json."
+        )
+
+    data_path = _resolve_data_path()
+
+    if not data_path.is_file():
+        raise FileNotFoundError(
+            f"Каталог товаров не найден: {data_path}. "
+            "Ожидаемый файл: data/raw/catalog_products.json"
+        )
+
     service = build_service(
         config=CONFIG,
         manifest_path=manifest_path,
+        data_path=data_path,
         strict=True,
         enable_source_quality_validation=True,
     )
 
-    data_path = Path(CONFIG.DATA_PATH)
-
-    if not data_path.exists():
-        LOGGER.error("Каталог не найден: %s", data_path)
-        system_ready = False
-        raise RuntimeError(f"Каталог не найден: {data_path}")
-
-    service.initialize(data_path=data_path)
     system_ready = True
 
     stats = service.get_stats()
 
     LOGGER.info(
-        "Система готова. Каталог: %d, политика: %s, manifest: %s",
+        "Система готова. Каталог: %d, политика: %s, manifest: %s, source: %s",
         service.catalog_size,
         service.final_policy_name,
         stats.get("manifest_fingerprint"),
+        service.tolerances_source,
     )
 
     yield
@@ -228,8 +311,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Ventilation Equipment Analog Finder API",
     description=(
-        "REST API для подбора аналогов климатического и вентиляционного оборудования "
-        "на основе нормализованных технических характеристик и бизнес-правил."
+        "REST API для подбора аналогов климатического и вентиляционного "
+        "оборудования на основе нормализованных технических характеристик "
+        "и бизнес-правил."
     ),
     version=API_VERSION,
     lifespan=lifespan,
@@ -250,6 +334,7 @@ def _require_ready() -> None:
 
 
 def _to_analog_item(result: Dict[str, Any], include_details: bool) -> AnalogItem:
+    """Приводит результат скоринга к схеме ответа API."""
     component_details = None
 
     if include_details and result.get("component_details"):
@@ -308,6 +393,7 @@ def _detect_query_type(
     query_id: Optional[str],
     service_result: Dict[str, Any],
 ) -> str:
+    """Определяет, по чему пришёл запрос: ID, артикул, текст или ничего."""
     query_clean = str(request_query).strip()
 
     if query_id is None:
@@ -328,6 +414,7 @@ def _empty_predict_response(
     request: PredictRequest | PredictByIdRequest,
     query: str,
 ) -> PredictResponse:
+    """Пустой ответ, когда товар в каталоге не найден."""
     return PredictResponse(
         query=query,
         query_id=None,
@@ -368,46 +455,78 @@ async def health_check():
     )
 
 
-@app.get("/business-parameters", response_model=BusinessParametersResponse)
-async def get_business_parameters():
+@app.get("/categories", response_model=CategoriesResponse)
+async def get_categories():
+    """
+    Категории каталога с фактическим числом товаров.
+    """
     _require_ready()
 
-    return BusinessParametersResponse(
-        version=API_VERSION,
-        selected_mode=service.selected_mode,
-        final_policy_name=service.final_policy_name,
-        policy_source=service.tolerances_source,
-        business_weights=service.get_business_weights(),
-        retrieval_weights=service.get_retrieval_weights(),
-        tolerances_percent=service.get_tolerances(),
-        business_characteristics=[
-            {
-                "field": spec["Field"],
-                "display_name": spec["Name"],
-                "kind": spec["Kind"],
-                "importance": spec["Importance"],
-                "tolerance_percent": spec.get("TolerancePercent"),
-                "unit": spec.get("Unit", ""),
-            }
-            for spec in service.ctx.specs
-        ],
+    if service is None or service.feature_df is None:
+        return CategoriesResponse(
+            total_products=0,
+            categories=[
+                {**category, "n_products": 0}
+                for category in CONFIG.TARGET_CATEGORIES
+            ],
+        )
+
+    names = (
+        service.feature_df["normalized_name"]
+        .fillna("")
+        .astype(str)
+        .str.lower()
     )
 
+    def category_specificity(category: Dict[str, Any]) -> int:
+        keywords = category.get("keywords", [])
 
-@app.get("/source-quality", response_model=SourceQualityResponse)
-async def get_source_quality():
-    _require_ready()
+        return max((len(str(k)) for k in keywords), default=0)
 
-    return SourceQualityResponse(
-        version=API_VERSION,
-        selected_mode=service.selected_mode,
-        mode_reason=service.mode_reason,
-        source_quality=service.source_quality_metrics or {},
+    ordered_categories = sorted(
+        CONFIG.TARGET_CATEGORIES,
+        key=category_specificity,
+        reverse=True,
+    )
+
+    assigned = pd.Series(False, index=names.index)
+    result: List[Dict[str, Any]] = []
+
+    for category in ordered_categories:
+        mask = pd.Series(False, index=names.index)
+
+        for keyword in category.get("keywords", []):
+            mask |= names.str.contains(
+                str(keyword).lower(),
+                na=False,
+                regex=False,
+            )
+
+        mask = mask & ~assigned
+
+        result.append({**category, "n_products": int(mask.sum())})
+        assigned |= mask
+
+    result.append(
+        {
+            "id": "other",
+            "name": "Прочее",
+            "keywords": [],
+            "n_products": int((~assigned).sum()),
+        }
+    )
+
+    result.sort(key=lambda item: -item["n_products"])
+
+    return CategoriesResponse(
+        total_products=int(len(names)),
+        categories=result,
     )
 
 
 @app.post("/predict", response_model=PredictResponse)
 async def predict_analogs(request: PredictRequest):
+    """Подбор аналогов по ID, артикулу или названию товара."""
     _require_ready()
 
     start_time = time.time()
@@ -422,6 +541,7 @@ async def predict_analogs(request: PredictRequest):
         k=request.k,
         min_score=request.min_score,
         include_details=request.include_details,
+        deduplicate=request.deduplicate,
     )
 
     results = [
@@ -435,8 +555,12 @@ async def predict_analogs(request: PredictRequest):
         query_type=_detect_query_type(request.query, query_id, service_result),
         k=request.k,
         results=results,
-        total_candidates_generated=int(service_result.get("total_candidates_generated", 0)),
-        total_candidates_validated=int(service_result.get("total_candidates_validated", 0)),
+        total_candidates_generated=int(
+            service_result.get("total_candidates_generated", 0)
+        ),
+        total_candidates_validated=int(
+            service_result.get("total_candidates_validated", 0)
+        ),
         total_candidates_passed=int(
             service_result.get("total_candidates_passed", len(results))
         ),
@@ -449,18 +573,23 @@ async def predict_analogs(request: PredictRequest):
 
 @app.post("/predict_by_id", response_model=PredictResponse)
 async def predict_analogs_by_id(request: PredictByIdRequest):
+    """Подбор аналогов по ID товара."""
     _require_ready()
 
     start_time = time.time()
 
     if request.product_id not in service.recommender.id_to_idx:
-        raise HTTPException(status_code=404, detail="Товар с таким ID не найден")
+        raise HTTPException(
+            status_code=404,
+            detail=f"Товар с ID {request.product_id} не найден в каталоге",
+        )
 
     service_result = service.get_analogs_by_id(
         product_id=request.product_id,
         k=request.k,
         min_score=request.min_score,
         include_details=request.include_details,
+        deduplicate=request.deduplicate,
     )
 
     results = [
@@ -474,8 +603,12 @@ async def predict_analogs_by_id(request: PredictByIdRequest):
         query_type="id",
         k=request.k,
         results=results,
-        total_candidates_generated=int(service_result.get("total_candidates_generated", 0)),
-        total_candidates_validated=int(service_result.get("total_candidates_validated", 0)),
+        total_candidates_generated=int(
+            service_result.get("total_candidates_generated", 0)
+        ),
+        total_candidates_validated=int(
+            service_result.get("total_candidates_validated", 0)
+        ),
         total_candidates_passed=int(
             service_result.get("total_candidates_passed", len(results))
         ),
@@ -483,6 +616,49 @@ async def predict_analogs_by_id(request: PredictByIdRequest):
         policy_name=service.final_policy_name,
         execution_time_ms=(time.time() - start_time) * 1000.0,
         timestamp=datetime.now().isoformat(),
+    )
+
+
+@app.get("/business-parameters", response_model=BusinessParametersResponse)
+async def get_business_parameters():
+    """Спецификации бизнес-признаков, веса и активные допуски."""
+    _require_ready()
+
+    return BusinessParametersResponse(
+        version=API_VERSION,
+        selected_mode=service.selected_mode,
+        final_policy_name=service.final_policy_name,
+        policy_source=service.tolerances_source,
+        business_weights=service.get_business_weights(),
+        retrieval_weights=service.get_retrieval_weights(),
+        tolerances_percent=service.get_tolerances(),
+        applied_tolerances_percent=service.get_applied_tolerances(),
+        business_characteristics=[
+            {
+                "field": spec["Field"],
+                "display_name": spec["Name"],
+                "kind": spec["Kind"],
+                "importance": spec["Importance"],
+                "importance_label": spec.get("ImportanceLabel"),
+                "tolerance_percent": spec.get("TolerancePercent"),
+                "tolerance_applies": spec["Kind"] not in NON_TOLERANCE_KINDS,
+                "unit": spec.get("Unit", ""),
+            }
+            for spec in service.ctx.specs
+        ],
+    )
+
+
+@app.get("/source-quality", response_model=SourceQualityResponse)
+async def get_source_quality():
+    """Метрики качества поля Analogs как источника разметки."""
+    _require_ready()
+
+    return SourceQualityResponse(
+        version=API_VERSION,
+        selected_mode=service.selected_mode,
+        mode_reason=service.mode_reason,
+        source_quality=service.source_quality_metrics or {},
     )
 
 
@@ -501,6 +677,7 @@ async def get_stats():
             business_weights={},
             retrieval_weights={},
             tolerances_percent={},
+            applied_tolerances_percent={},
             valid_coverage={},
             source_quality=None,
             analogs_pass_rate=None,
@@ -521,6 +698,7 @@ async def get_stats():
         business_weights=stats["business_weights"],
         retrieval_weights=stats.get("retrieval_weights", {}),
         tolerances_percent=stats.get("tolerances_percent", {}),
+        applied_tolerances_percent=stats.get("applied_tolerances_percent", {}),
         valid_coverage=stats["valid_coverage"],
         source_quality=stats.get("source_quality"),
         analogs_pass_rate=stats.get("analogs_pass_rate"),
@@ -544,15 +722,18 @@ async def get_dashboard_stats():
         )
 
     payload = build_dashboard_payload(service)
+
     return DashboardResponse(**payload)
 
 
-@app.get("/stats/charts", response_model=Dict[str, Any])
-async def get_dashboard_charts():
+@app.get("/stats/charts")
+async def get_dashboard_charts() -> Dict[str, Any]:
+    """Только данные графиков — удобно для внешних BI-систем."""
     if not system_ready or service is None:
         return {}
 
     payload = build_dashboard_payload(service)
+
     return payload.get("charts", {})
 
 
@@ -566,20 +747,8 @@ async def dashboard_page():
     return HTMLResponse(render_dashboard_html(payload))
 
 
-@app.get("/categories")
-async def get_categories():
-    return {
-        "categories": [
-            {"id": "split_systems", "name": "Сплит-системы"},
-            {"id": "multisplit", "name": "Мульти-сплит системы"},
-            {"id": "cassette", "name": "Кассетные кондиционеры"},
-            {"id": "floor_ceiling", "name": "Напольно-потолочные"},
-            {"id": "ducted", "name": "Канальные кондиционеры"},
-        ]
-    }
-
-
 def run_server():
+    """Консольный вход из setup.py: vent-recommender."""
     uvicorn.run(
         "src.api:app",
         host=CONFIG.API_HOST,

@@ -1,12 +1,9 @@
 """
 Тесты дедупликации карточек.
-
-В каталоге есть несколько карточек на один физический товар.
-Без учёта этого Precision@K занижен, а в выдаче дублируются модели.
 """
 
 import json
-
+import pandas as pd
 import pytest
 
 from src.cleaning import build_profiles_df, merge_profiles_df, prepare_core_df
@@ -24,29 +21,8 @@ from src.features import (
     CATEGORICAL_FIELDS,
     CORE_NUMERIC_FIELDS,
     build_feature_df,
+    DUPLICATE_COLUMNS,
 )
-
-
-@pytest.fixture(scope="module")
-def mini_feature_df(tiny_catalog_path):
-    """Мини-матрица признаков, общая для всех тестов модуля."""
-    from src.config import CONFIG
-
-    records = json.loads(tiny_catalog_path.read_text(encoding="utf-8"))
-
-    profiles = build_profiles_df(records)
-    merged = merge_profiles_df(profiles)
-
-    core = prepare_core_df(
-        cleaned_profiles_df=merged,
-        keywords=CONFIG.TARGET_CATEGORY_KEYWORDS,
-        numeric_fields=CORE_NUMERIC_FIELDS,
-        binary_fields=BINARY_FIELDS,
-        categorical_fields=CATEGORICAL_FIELDS,
-        include_brand_like=True,
-    )
-
-    return build_feature_df(core)
 
 
 def test_resolve_column_prefers_clean_name():
@@ -303,3 +279,19 @@ def test_signature_series_length_matches_df(mini_feature_df):
     signatures = build_signature_series(mini_feature_df)
 
     assert len(signatures) == len(mini_feature_df)
+
+def test_duplicate_report_counts_are_internally_consistent(mini_feature_df):
+    report = build_duplicate_report(mini_feature_df, scope="target_category")
+
+    assert report["scope"] == "target_category"
+    assert report["n_singleton_groups"] + report["n_duplicated_groups"] == report["n_groups"]
+    assert report["n_duplicated_groups"] <= report["n_duplicated_cards"]
+    assert report["n_groups"] + report["n_duplicated_cards"] <= report["n_cards"]
+    assert 0.0 <= report["dup_share"] <= 1.0
+
+
+def test_duplicate_report_scope_is_recorded(mini_feature_df):
+    report = build_duplicate_report(mini_feature_df, scope="full_catalog")
+
+    assert report["scope"] == "full_catalog"
+    assert "scope_label" in report

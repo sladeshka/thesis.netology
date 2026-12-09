@@ -29,11 +29,23 @@ CATEGORICAL_FIELDS = [
     "energy_class",
 ]
 
-DUPLICATE_COLUMNS = [
-    "duplicate_group_id",
-    "duplicate_group_size",
-    "is_primary_card",
-]
+from src.duplicates import DUPLICATE_COLUMNS  # noqa: F401
+
+
+def _is_non_empty(value) -> int:
+    """1, если значение непустое, иначе 0."""
+    if value is None:
+        return 0
+
+    try:
+        if pd.isna(value):
+            return 0
+    except (TypeError, ValueError):
+        pass
+
+    text = str(value).strip()
+
+    return 1 if text else 0
 
 
 def build_feature_df(
@@ -76,11 +88,34 @@ def build_feature_df(
 
     if "normalized_name" in feature_df.columns:
         feature_df["name_length"] = (
-            feature_df["normalized_name"].fillna("").str.len()
+            feature_df["normalized_name"].fillna("").astype(str).str.len()
         )
+
+        # Название непустое — не то же самое, что бренд распознан.
+        feature_df["name_present"] = (
+            feature_df["normalized_name"]
+            .map(_is_non_empty)
+            .astype(int)
+        )
+
+    if "brand_like" in feature_df.columns:
         feature_df["brand_present"] = (
-            feature_df["normalized_name"].fillna("").str.len().gt(0).astype(int)
+            feature_df["brand_like"]
+            .map(_is_non_empty)
+            .astype(int)
         )
+    else:
+        from src.normalization import extract_brand_like
+
+        brand_like = (
+            feature_df["normalized_name"]
+            .fillna("")
+            .astype(str)
+            .map(extract_brand_like)
+        )
+
+        feature_df["brand_like"] = brand_like
+        feature_df["brand_present"] = brand_like.map(_is_non_empty).astype(int)
 
     if with_duplicates:
         try:
@@ -102,9 +137,7 @@ def build_tfidf_matrix(
     names: pd.Series,
     max_features: int = 50000,
 ) -> Tuple[TfidfVectorizer, np.ndarray]:
-    """
-    Строит TF-IDF векторизатор и матрицу.
-    """
+    """Строит TF-IDF векторизатор и матрицу."""
     vectorizer = TfidfVectorizer(
         lowercase=True,
         min_df=2,
@@ -125,18 +158,18 @@ def build_text_sim_matrix(
     names: pd.Series,
     dtype=np.float32,
 ) -> np.ndarray:
-    """
-    Строит dense-матрицу cosine similarity.
-    """
+    """Строит dense-матрицу cosine similarity."""
     X_text = vectorizer.transform(names.fillna("").astype(str))
 
-    return cosine_similarity(X_text, X_text).astype(dtype)
+    sim = cosine_similarity(X_text, X_text)
+
+    sim = np.clip(sim.astype(np.float64), 0.0, 1.0)
+
+    return sim.astype(dtype)
 
 
 def build_id_to_pos(feature_df: pd.DataFrame) -> Dict[str, int]:
-    """
-    Строит соответствие id -> позиция в таблице.
-    """
+    """Строит соответствие id -> позиция в таблице."""
     return {
         str(product_id): pos
         for pos, product_id in enumerate(feature_df["id"].astype(str).tolist())

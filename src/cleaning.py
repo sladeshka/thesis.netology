@@ -346,7 +346,6 @@ def prepare_core_df(
         keywords,
     ).copy()
 
-    # Оставляем только те колонки, которые реально есть
     existing_cols = [c for c in core_cols if c in core_df.columns]
     core_df = core_df[existing_cols].copy()
 
@@ -355,13 +354,7 @@ def prepare_core_df(
             core_df[col] = pd.to_numeric(core_df[col], errors="coerce")
 
     if include_brand_like and "normalized_name" in core_df.columns:
-        core_df["brand_like"] = (
-            core_df["normalized_name"]
-            .fillna("")
-            .astype(str)
-            .str.strip()
-            .str.split()
-            .map(lambda x: x[0] if x else "")
-        )
+        from src.normalization import extract_brand_like
+        core_df["brand_like"] = core_df["normalized_name"].map(extract_brand_like)
 
     return core_df
